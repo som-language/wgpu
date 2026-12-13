@@ -27,17 +27,17 @@ use som::mem;
 use som::io;
 use som::gpu;
 use som::gpu::ray;
-use image from "../image";
+use image;
 
 //! A GPU to draw and work things out on: wgpu (wgpu-native), imported from its header (`brew install
 //! wgpu-native`, or for ray queries `somfic/tap/wgpu-native-ray-tracing` in place of it; the flake builds
-//! the same fork). It draws to a `gpu::Window`, which a window library makes (`libs/sdl`), or to nothing
+//! the same fork). It draws to a `gpu::Window`, which a window library makes (`packages/sdl`), or to nothing
 //! (`Gpu::headless`), and needs no window library itself. Built for the web, the browser's WebGPU draws to
 //! a canvas on the page, where a browser that has WebGPU and can pause WebAssembly (JSPI) runs it. Shaders
 //! and kernels are som closures, compiled to WGSL while compiling (`gpu::shader`, `gpu::kernel`) and loaded
 //! the first time they run.
 //!
-//! Pictures come out as PNG files (`libs/image` writes them): `gpu.screenshot("frame.png")`
+//! Pictures come out as PNG files (`packages/image` writes them): `gpu.screenshot("frame.png")`
 //! saves the frame being drawn, as it's shown, and `image.save_png(&mut gpu, "image.png")`
 //! an `Image` of colours; `gpu.texture_file("wall.png")` goes the other way, to a texture with
 //! its mipmap levels.
@@ -1683,7 +1683,7 @@ impl Gpu {
     }
 
     /// The picture in the file at `path`, as a texture to sample, its first row the top:
-    /// none if the file isn't there or isn't a picture `libs/image` reads (PNG, JPEG, …). Each channel is kept as a byte, so
+    /// none if the file isn't there or isn't a picture `packages/image` reads (PNG, JPEG, …). Each channel is kept as a byte, so
     /// colours are as the file has them (sRGB), `to_linear` to light with them.
     pub fn texture_file(&mut self, path: string) -> gpu::Texture? {
         let picture = self.load_picture(path) else return none;
