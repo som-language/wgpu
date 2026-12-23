@@ -256,6 +256,9 @@ fn items_of<T>() -> Items = Items { outputs: outputs_of<T>(), bytes: size_of<T>(
 @Copy
 struct DrawnTo { format: WGPUTextureFormat, written: bool }
 
+/// wgpu-native's `WGPUPrimitiveStateExtras`.
+struct PrimitiveExtras { chain: WGPUChainedStruct, polygon_mode: u32, conservative: u32 }
+
 /// All a version of a material is made from, so that it can be made while the program goes on: wgpu's own may be used by any thread, and are kept until it's made.
 @Parallel
 struct Recipe {
@@ -276,6 +279,8 @@ struct Recipe {
     slope_bias: f32
     samples: u32
     culled: bool
+    /// Its triangles' edges, not what's in them.
+    lines: bool
 }
 
 @task
@@ -329,6 +334,8 @@ pub struct Material<A, U, K> {
     reversed: bool
     /// Its triangles drawn only from the side they face (`cull_back`), whose corners go round anticlockwise as it's seen.
     culled: bool
+    /// It drawn as lines (`Gpu::wireframe`), once it has been.
+    lines: WGPURenderPipelineImpl?
 }
 
 impl<A, P> Material<A, (), P> {
@@ -361,6 +368,7 @@ impl<A, P> Material<A, (), P> {
             equal: false
             reversed: false
             culled: false
+            lines: none
         }
     }
 }
@@ -408,6 +416,7 @@ impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shader
             equal: false
             reversed: false
             culled: false
+            lines: none
         }
     }
 }
@@ -447,6 +456,7 @@ impl<A, U, P> Material<A, U, P> {
             equal: false
             reversed: false
             culled: false
+            lines: none
         }
     }
 }
@@ -508,6 +518,7 @@ impl<A, U> Material<A, U, DepthOnly> {
             equal: false
             reversed: false
             culled: false
+            lines: none
         }
     }
 
@@ -1307,6 +1318,15 @@ impl<A, U, K> Material<A, U, K> {
         let wgsl = if self.depth_only { self.vertex } else { self.fragment }
         for version in self.versions.to_begin(&wanted, gpu.frames, wgsl).as_slice() { self.begin(gpu, &version) }
         self.pipeline = self.versions.pick(&wanted)
+        // A shadow has no edges to see, and what's drawn straight to the screen is an interface.
+        if gpu.wireframe && self.to_image {
+            let lines = self.lines else {
+                let made = Recipe { lines: true, ..self.recipe(gpu, Version::general_one()) }.made<A>().pipeline
+                self.lines = made
+                made
+            }
+            self.pipeline = lines
+        }
     }
 
     /// Has `version` made beside the program, if it hasn't been and isn't.
@@ -1359,6 +1379,7 @@ impl<A, U, K> Material<A, U, K> {
             slope_bias: self.slope_bias
             samples: self.samples
             culled: self.culled
+            lines: false
         }
     }
 }
@@ -1412,6 +1433,11 @@ impl Recipe {
         let fragment_state: * = if self.depth_only { null() } else { &fragment as * }
         let depth_state: * = if self.has_depth { &depth as * } else { null() }
         let multisample = WGPUMultisampleState { count: self.samples, ..WGPUMultisampleState::INIT }
+        let edges = PrimitiveExtras {
+            chain: WGPUChainedStruct { next: null(), s_type: PRIMITIVE_EXTRAS as WGPUSType }
+            polygon_mode: POLYGON_LINES
+            conservative: 0
+        }
         let d = WGPURenderPipelineDescriptor {
             label: label(if self.depth_only { self.vertex.c_str } else {
                 self.fragment.c_str
@@ -1427,6 +1453,7 @@ impl Recipe {
                 ..WGPUVertexState::INIT
             }
             primitive: WGPUPrimitiveState {
+                next_in_chain: if self.lines { &edges as * } else { null() }
                 cull_mode: if self.culled { WGPUCullMode::Back } else { WGPUCullMode::None }
                 ..TRIANGLES
             }

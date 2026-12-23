@@ -109,6 +109,10 @@ mod @const VOLUME_ID: u32 = 16777216
 @const RAY_QUERY_FEATURE: u32 = 196636
 /// wgpu-native's `TimestampQueryInsideEncoders`, which `Span` writes its timestamps with.
 @const SPAN_FEATURE: u32 = 196644
+/// wgpu-native's `PolygonModeLine`, which `Gpu::wireframe` draws with, and how a pipeline asks for it.
+@const LINES_FEATURE: u32 = 196627
+mod @const PRIMITIVE_EXTRAS: u32 = 196618
+mod @const POLYGON_LINES: u32 = 1
 mod @const BIND_GROUP_ENTRY_TLAS: u32 = 196620
 mod @const BIND_GROUP_LAYOUT_ENTRY_ACCELERATION_STRUCTURE: u32 = 196621
 mod @const PREFER_FAST_TRACE: u64 = 4
@@ -297,6 +301,10 @@ pub struct Gpu {
     mod shaders: List<Kept<WGPURenderPipelineImpl>>
     /// With `--profile`, each pass timed on the GPU.
     profile: GpuProfile
+    /// Whether materials drawn to images show the edges of their triangles, not what's in them: to see how fine meshes are. `SOM_WIREFRAME=1` starts so. `show_wireframe` changes it.
+    pkg wireframe: bool
+    /// Whether the GPU can.
+    draws_lines: bool
     /// Whether the GPU traces rays itself, through acceleration structures: this build of
     /// wgpu-native can (`rays_linked`), the GPU has ray queries, and `SOM_RAY_QUERIES` isn't
     /// `0`. Each `gpu::ray::Traced` uploaded is then built into them too, and shaders and
@@ -456,6 +464,8 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     if !described.metal && wgpu_adapter_has_feature(adapter, spans) != 0 {
         features.push(spans)
     }
+    let lines = LINES_FEATURE as WGPUFeatureName
+    if wgpu_adapter_has_feature(adapter, lines) != 0 { features.push(lines) }
     // Ray queries: where this wgpu-native can build what they trace, and they aren't turned
     // off, `SOM_RAY_QUERIES=0`, to compare with walking the trees.
     // A GPU that walks the trees in software anyway, for Metal, is slower at it than our own
@@ -723,6 +733,9 @@ impl Gpu {
             kernels: List::empty()
             shaders: List::empty()
             profile: zeroed()
+            wireframe: io::get_env("SOM_WIREFRAME")
+                && wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
+            draws_lines: wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
             ray_queries: wgpu_device_has_feature(device, RAY_QUERY_FEATURE as WGPUFeatureName) != 0
             kind: described.kind
             name: described.name
@@ -731,6 +744,11 @@ impl Gpu {
             accelerated: List::empty()
         }.with_rays().profiled()
     }
+
+    pub fn wireframe(&self) -> bool = .wireframe
+
+    /// Draws what's drawn to images as the edges of its triangles, or whole again; nothing where the GPU can't.
+    pub fn show_wireframe(&mut self, shown: bool) { .wireframe = shown && .draws_lines }
 
     /// Where it traces rays, its storage buffers made to build acceleration structures from.
     fn with_rays(mut self) -> Gpu {
