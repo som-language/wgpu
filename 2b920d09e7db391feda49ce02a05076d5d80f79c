@@ -1,0 +1,1384 @@
+version 0.1.0
+source .build/imports/stb.som 08d3929c887751ab
+source .build/imports/wgpu_native.som a9a3dd0d4da798df
+source accelerated.som bc9acfed23818fbd
+source buffer.som a9c989fecb6eaf08
+source kernel.som f6d8e447fd5b8308
+source material.som 975533721e593cb3
+source memory.som 729a248ea32edab4
+source mesh.som d2a5e6ee99e0cf96
+source packing.som bb8619532159e3f4
+source painter.som 4b6fc0571f2d502a
+source png.som 57f7944ab71ee189
+source profile.som 1a2de342998d7166
+source set.som c6d6a7cbb54d6f11
+source shader.som b7b0f85768941e00
+source targets.som f1621e1fb75f17e5
+source texture.som 79c98bc1439b891b
+source timing.som d117ee87b1784e44
+source variants.som 3705c91a8f20d011
+source wgpu.som cb126814a55f1537
+mod extern::stb
+struct StbiIoCallbacks
+impl Gpu {
+    fn upload(&mut self, scene: &Scene) -> Traced
+    fn write(&mut self, traced: &mut Traced, scene: &Scene)
+}
+trait Room {
+    fn room(gpu: &mut Gpu, len: usize) -> Self
+}
+impl<T> Room for gpu::Buffer<T>
+impl<T> Room for gpu::Atomic<T>
+attribute Room
+trait Clear {
+    pub fn clear(&mut self, gpu: &mut Gpu)
+}
+any Clear
+impl<T> Clear for gpu::Buffer<T>
+impl<T> Clear for gpu::Atomic<T>
+attribute Clear
+impl Gpu {
+    fn synced<T: Copy, N: usize>(&mut self, items: [T; N]) -> Synced<T, N>
+    fn buffer<T>(&mut self, len: usize) -> Buffer<T>
+    fn atomics<T>(&mut self, len: usize) -> Atomic<T>
+    fn clear<T: Clear>(&mut self, what: &mut T)
+    fn room<T: Room>(&mut self, len: usize) -> T
+    fn image<T>(&mut self, width: usize, height: usize) -> Image<T>
+    fn fit<T>(&mut self, image: &mut Image<T>) -> bool
+    fn fit_points<T>(&mut self, image: &mut Image<T>) -> bool
+    fn step<T>(&mut self, history: &mut History<Image<T>>, frame: u32) -> Step<Image<T>>
+    fn step<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, history: &mut History<Texture<T, S>>, frame: u32) -> Step<Texture<T, S>>
+    fn step<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, history: &mut History<Texture<T, S>>, frame: u32, width: i32, height: i32) -> Step<Texture<T, S>>
+    fn resize<T>(&mut self, image: &mut Image<T>, width: usize, height: usize)
+    fn resize<T>(&mut self, atomics: &mut Atomic<T>, len: usize)
+    fn upload<T>(&mut self, items: &[T]) -> Buffer<T>
+    fn write<T>(&mut self, image: &mut Image<T>, items: &[T])
+    fn read<T>(&mut self, image: &Image<T>, into: &mut [T])
+    fn write<T>(&mut self, buffer: &mut Buffer<T>, items: &[T])
+    fn read<T>(&mut self, buffer: &Buffer<T>, into: &mut [T])
+    fn read_later<T>(&mut self, buffer: &Buffer<T>) -> Reading<T>
+    fn read_later<T>(&mut self, image: &Image<T>) -> Reading<T>
+    fn take<T>(&mut self, reading: Reading<T>, into: &mut [T]) -> Reading<T>?
+}
+impl Gpu {
+    fn fill<T, F: fn(usize) -> T>(&mut self, items: &mut Buffer<T>, kernel: F) @contract kernel(i) => i < items.len
+    fn fill<T, F: fn(Vec2i) -> T>(&mut self, image: &mut Image<T>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(&mut self, texture: &mut Texture<T, S>, kernel: F)
+    fn fill_both<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, F: fn(Vec2i) -> (T, U)>(&mut self, first: &mut Texture<T, S>, second: &mut Texture<U, R>, kernel: F)
+    fn fill_three<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, V: gpu::Texel, Q: gpu::Holds<V> + gpu::Writable<V>, F: fn(Vec2i) -> (T, U, V)>(&mut self, first: &mut Texture<T, S>, second: &mut Texture<U, R>, third: &mut Texture<V, Q>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(&mut self, volume: &mut Volume<T, S>, kernel: F)
+    fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(&mut self, texture: &mut Texture<T, S>, kernel: F)
+    fn update<T, F: fn(usize, T) -> T>(&mut self, items: &mut Buffer<T>, kernel: F) @contract kernel(i, item) => i < items.len
+    fn update<T, F: fn(Vec2i, T) -> T>(&mut self, image: &mut Image<T>, kernel: F)
+    fn each<F: fn(usize)>(&mut self, count: usize, kernel: F) @contract kernel(i) => i < count
+}
+struct DepthOnly
+enum DepthTest { Nearer, Equal, Off }
+impl Copy for DepthTest
+impl Eq for DepthTest
+trait Destination<K> {
+    pub fn place(self) -> Place
+}
+enum Place { Screen, Clip(Clip), Texture(u32), Layer(Layered), Face(Layered), Depths(DepthLayer), Image(gpu::Image<u32>, Items), ImageDepths(gpu::Image<u32>, Items), Targets(Set) }
+struct Screen
+const SCREEN: Screen = Screen {}
+struct Clip { first: u32, count: u32, x: u32, y: u32, width: u32, height: u32 }
+impl Copy for Clip
+struct Layer<T: gpu::Texel, S: gpu::Holds<T>> { array: gpu::TextureArray<T, S>, layer: i32, level: i32 }
+impl Copy for Layer<T, S>
+struct Face<T: gpu::Texel, S: gpu::Holds<T>> { cube: gpu::Cube<T, S>, face: i32, level: i32 }
+impl Copy for Face<T, S>
+struct Layered { id: u32, width: i32, height: i32, layers: i32, levels: i32, layer: i32, level: i32, format: WGPUTextureFormat }
+impl Copy for Layered
+struct DepthLayer { map: gpu::DepthMap, layer: i32 }
+impl Copy for DepthLayer
+struct ImageDepths<T> { image: gpu::Image<T> }
+impl Copy for ImageDepths<T>
+impl<A: Alpha> Destination<Color<A>> for Screen
+impl<A: Alpha> Destination<Color<A>> for Clip
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for &mut gpu::Texture<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for &mut gpu::Texture<Color<Translucent, C>, S>
+impl<A: Alpha, S: gpu::Holds<Vec4> + gpu::Drawable> Destination<Color<A, Linear>> for &mut gpu::Texture<Vec4, S>
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Layer<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Layer<Color<Translucent, C>, S>
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Face<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Face<Color<Translucent, C>, S>
+impl Destination<DepthOnly> for DepthLayer
+impl<T> Destination<T> for &mut gpu::Image<T>
+impl<T> Destination<DepthOnly> for ImageDepths<T>
+struct Items { .. }
+struct Material<A, U, K> { .. }
+impl<A, P> Material<A, (), P> {
+    fn plain<S, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P>(vertex: V, fragment: F) -> Material<A, (), P>
+}
+impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shaders<V, F>, P> {
+    fn closures() -> Material<A, Shaders<V, F>, P>
+}
+impl<A, U, P> Material<A, U, P> {
+    fn new<S, V: fn(A, &U) -> gpu::Vertex<S>, F: fn(S, &U) -> P>(vertex: V, fragment: F) -> Material<A, U, P>
+}
+impl<A, U, P: gpu::Pixel> Material<A, U, P> {
+    fn blend(self, blend: Blend) -> Material<A, U, P>
+}
+impl<A, U, P> Material<A, U, P> {
+    fn cull_back(self) -> Material<A, U, P>
+}
+impl<A, U> Material<A, U, DepthOnly> {
+    fn depth<S, V: fn(A, &U) -> gpu::Vertex<S>>(vertex: V) -> Material<A, U, DepthOnly>
+    fn bias(self, constant: i32, slope: f32) -> Material<A, U, DepthOnly>
+}
+impl<A, U, K> Material<A, U, K> {
+    fn depth_test(self, test: DepthTest) -> Material<A, U, K>
+    fn draw<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U)
+    fn draw_instanced<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U, instances: u32)
+    fn draw_counted<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U, count: &Atomic<u32>)
+    fn build(&mut self, gpu: &mut Gpu, all: &[U])
+}
+const MEMORY_TEXTURES: u32 = 0
+const MEMORY_DEPTH: u32 = 1
+const MEMORY_TARGETS: u32 = 2
+const MEMORY_IMAGES: u32 = 3
+const MEMORY_BUFFERS: u32 = 4
+const MEMORY_RAY: u32 = 5
+const MEMORY_MESHES: u32 = 6
+fn memory_kind_name(kind: u32) -> string
+struct Held { owner: string, kind: u32, bytes: u64 }
+impl Gpu {
+    fn set_owner(&mut self, name: string)
+    fn free_buffer(&mut self, id: u32)
+    fn free_scene(&mut self, traced: &Traced)
+    fn release_owner(&mut self, name: &string)
+    fn memory(&self) -> List<Held>
+}
+trait Attribute {
+    pub fn format(&self) -> WGPUVertexFormat
+    fn bytes(&self) -> u64
+}
+any Attribute
+impl Attribute for f32
+impl Attribute for i32
+impl Attribute for u32
+impl Attribute for Color
+impl Attribute for Color<Translucent>
+impl Attribute for Vector<2, f32>
+impl Attribute for Vector<3, f32>
+impl Attribute for Vector<4, f32>
+struct Mesh<T> { .. }
+impl<T> Drop for Mesh<T>
+impl Gpu {
+    fn mesh<T>(&mut self, vertices: &[T], indices: &[u32]) -> Mesh<T>
+    fn rewrite_mesh<T>(&mut self, mesh: &mut Mesh<T>, vertices: &[T])
+    fn mesh_raw<T>(&mut self, vertices: *, vertex_count: usize, indices: *, index_count: usize) -> Mesh<T>
+    fn moving_mesh<T>(&mut self, vertices: &[T], indices: &[u32]) -> (Mesh<T>, Buffer<T>)
+}
+struct Painter { .. }
+impl Painter {
+    fn new(gpu: &mut Gpu) -> Painter
+    fn rect(&mut self, gpu: &mut Gpu, x: f32, y: f32, width: f32, height: f32, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn circle(&mut self, gpu: &mut Gpu, x: f32, y: f32, radius: f32, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn text(&mut self, gpu: &mut Gpu, x: f32, y: f32, size: f32, text: string, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn text_width(&self, text: string, size: f32) -> f32
+}
+trait SavePng {
+    pub fn save_png(&self, gpu: &mut Gpu, path: string) -> !()
+}
+any SavePng
+impl<T: image::Rgba8> SavePng for gpu::Image<T>
+const MOST_PARTS: usize = MOST_TARGETS + 1
+struct Part { id: u32, format: WGPUTextureFormat, components: usize, kind: u32, depth: bool, reversed: bool }
+impl Copy for Part
+struct Set { .. }
+trait Target {
+    pub fn made(gpu: &mut Gpu, width: i32, height: i32) -> Self
+    pub fn fitted(&mut self, gpu: &mut Gpu, width: i32, height: i32) -> bool
+    pub fn part(&self) -> Part
+}
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Target for gpu::Texture<T, S>
+impl Target for gpu::DepthMap
+trait Targets {
+    pub fn made(gpu: &mut Gpu, width: i32, height: i32) -> Self
+    pub fn fitted(&mut self, gpu: &mut Gpu, width: i32, height: i32) -> bool
+    pub fn parts(&self) -> Array<Part, 9>
+}
+attribute Targets
+impl<K, T: Targets> Destination<K> for &mut T
+impl Gpu {
+    fn targets<T: Targets>(&mut self, width: i32, height: i32) -> T
+    fn resize_targets<T: Targets>(&mut self, set: &mut T, width: i32, height: i32) -> bool
+    fn fit_targets<T: Targets>(&mut self, set: &mut T) -> bool
+    fn fit_points_targets<T: Targets>(&mut self, set: &mut T) -> bool
+}
+impl Gpu {
+    fn draw_ms<T: Targets>(&mut self, set: &T) -> f32
+}
+impl Gpu {
+    fn fullscreen<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, shader: U)
+    fn fitted<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, width: f32, height: f32, shader: U)
+}
+enum Blend { Written, Added, Over }
+impl Copy for Blend
+impl Eq for Blend
+struct Shader<U> { .. }
+impl<A: Alpha, U: fn(gpu::Fragment) -> Color<A>> Shader<U> {
+    fn empty() -> Shader<U>
+}
+impl<U> Shader<U> {
+    fn fragment<A: Alpha, F: fn(gpu::Fragment, &U) -> Color<A>>(entry: F) -> Shader<U>
+    fn fullscreen(&mut self, gpu: &mut Gpu, uniforms: U)
+    fn draw(&mut self, gpu: &mut Gpu, x: f32, y: f32, width: f32, height: f32, uniforms: U)
+    fn ms(&mut self, gpu: &mut Gpu) -> f32
+    fn build(&mut self, gpu: &mut Gpu, all: &[U])
+}
+impl Gpu {
+    fn blank<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> Texture<T, S>
+    fn blank_multisampled<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> Texture<T, S>
+    fn resize<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>, width: i32, height: i32)
+    fn fit<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>) -> bool
+    fn fit_points<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>) -> bool
+    fn clear<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &Texture<T, S>)
+    fn swap<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, a: &Texture<T, S>, b: &Texture<T, S>)
+}
+impl Gpu {
+    fn clear<T>(&mut self, image: &Image<T>)
+    fn pack<T>(&mut self, image: &Image<T>)
+    fn draw_ms<T>(&mut self, image: &Image<T>) -> f32
+    fn pack_ms<T>(&mut self, image: &Image<T>) -> f32
+}
+impl Gpu {
+    fn load_texture(&mut self, width: i32, height: i32, pixels: *) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn depth_map(&mut self, width: i32, height: i32, layers: i32) -> DepthMap
+    fn reversed_depth_map(&mut self, width: i32, height: i32, layers: i32) -> DepthMap
+    fn resize_depth_map(&mut self, map: &mut DepthMap, width: i32, height: i32)
+    fn texture_array<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32, layers: i32, levels: i32) -> TextureArray<T, S>
+    fn volume<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> Volume<T, S>
+    fn cube<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, size: i32, levels: i32) -> Cube<T, S>
+    fn update_layer(&mut self, array: &TextureArray<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, layer: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>])
+    fn load_layer<T: gpu::Texel>(&mut self, array: &TextureArray<T, Byte>, layer: i32, picture: &Image)
+    fn update_face(&mut self, cube: &Cube<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, face: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>])
+    fn clear_layer<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, array: &TextureArray<T, S>, layer: i32, level: i32)
+    fn clear_face<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, cube: &Cube<T, S>, face: i32, level: i32)
+    fn clear_depth_map(&mut self, map: &DepthMap, layer: i32)
+    fn update_texture(&mut self, texture: Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, x: i32, y: i32, width: i32, height: i32, pixels: *, stride: i32)
+    fn texture(&mut self, width: i32, height: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>]) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn load<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, path: string) -> Texture<T, S>?
+    fn load_as<T: gpu::Texel>(&mut self, path: string, stored: Stored) -> Texture<T, Chosen>?
+    fn texture_of<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, picture: &Image) -> Texture<T, S>
+    fn texture_of_as<T: gpu::Texel>(&mut self, picture: &Image, stored: Stored) -> Texture<T, Chosen>
+    fn texture<F: fn(i32, i32) -> Color<Translucent>>(&mut self, width: i32, height: i32, pixel: F) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn load_grid(&mut self, grid: &mut Grid)
+}
+impl Gpu {
+    fn is_timing_whole(&self) -> bool
+}
+struct Span { .. }
+impl Span {
+    fn new() -> Span
+    fn outer() -> Span
+    fn begin(&mut self, gpu: &mut Gpu)
+    fn end(&mut self, gpu: &mut Gpu)
+    fn fill<T, F: fn(usize) -> T>(&mut self, gpu: &mut Gpu, items: &mut Buffer<T>, kernel: F) @contract kernel(i) => i < items.len
+    fn fill<T, F: fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, image: &mut Image<T>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, texture: &mut Texture<T, S>, kernel: F)
+    fn fill_both<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, F: fn(Vec2i) -> (T, U)>(&mut self, gpu: &mut Gpu, first: &mut Texture<T, S>, second: &mut Texture<U, R>, kernel: F)
+    fn fill_three<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, V: gpu::Texel, Q: gpu::Holds<V> + gpu::Writable<V>, F: fn(Vec2i) -> (T, U, V)>(&mut self, gpu: &mut Gpu, first: &mut Texture<T, S>, second: &mut Texture<U, R>, third: &mut Texture<V, Q>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(&mut self, gpu: &mut Gpu, volume: &mut Volume<T, S>, kernel: F)
+    fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, texture: &mut Texture<T, S>, kernel: F)
+    fn update<T, F: fn(usize, T) -> T>(&mut self, gpu: &mut Gpu, items: &mut Buffer<T>, kernel: F) @contract kernel(i, item) => i < items.len
+    fn update<T, F: fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, image: &mut Image<T>, kernel: F)
+    fn each<F: fn(usize)>(&mut self, gpu: &mut Gpu, count: usize, kernel: F) @contract kernel(i) => i < count
+    fn ms(&mut self, gpu: &mut Gpu) -> f32
+}
+struct Gpu { width: i32, height: i32, scale: f32, render_scale: f32, ray_queries: bool, kind: GpuKind, name: string, compressed: bool, .. }
+enum GpuKind { Discrete = 0, Integrated = 1, Software = 2, Unknown = 3 }
+impl Eq for GpuKind
+impl Copy for GpuKind
+impl Gpu {
+    fn open<W: gpu::Window>(window: &W) -> Gpu
+    fn headless() -> Gpu
+    fn see_through(&mut self)
+    fn frame<W: gpu::Window>(&mut self, window: &W)
+    fn present(&mut self)
+    fn draw_hidden(&mut self)
+    fn screenshot(&mut self, path: string)
+    fn say(&self, text: string)
+    prop shown: bool
+    fn draw_in(&mut self, x: i32, y: i32, width: i32, height: i32)
+    fn draw_in_window(&mut self)
+    fn area(&self) -> (i32, i32, i32, i32)
+    fn begin_group(&mut self, name: string)
+    fn end_group(&mut self)
+    fn send(&mut self)
+}
+impl Drop for Gpu
+mod extern::wgpu_native
+struct WGPUAdapterInfo { next_in_chain: *, vendor: WGPUStringView, architecture: WGPUStringView, device: WGPUStringView, description: WGPUStringView, backend_type: WGPUBackendType, adapter_type: WGPUAdapterType, vendor_id: u32, device_id: u32, subgroup_min_size: u32, subgroup_max_size: u32 }
+struct WGPUBindGroupDescriptor { next_in_chain: *, label: WGPUStringView, layout: WGPUBindGroupLayoutImpl, entry_count: usize, entries: * }
+struct WGPUBindGroupEntry { next_in_chain: *, binding: u32, buffer: WGPUBufferImpl, offset: u64, size: u64, sampler: WGPUSamplerImpl, texture_view: WGPUTextureViewImpl }
+struct WGPUBindGroupLayoutDescriptor { next_in_chain: *, label: WGPUStringView, entry_count: usize, entries: * }
+struct WGPUBindGroupLayoutEntry { next_in_chain: *, binding: u32, visibility: WGPUShaderStage, binding_array_size: u32, buffer: WGPUBufferBindingLayout, sampler: WGPUSamplerBindingLayout, texture: WGPUTextureBindingLayout, storage_texture: WGPUStorageTextureBindingLayout }
+struct WGPUBlendComponent { operation: WGPUBlendOperation, src_factor: WGPUBlendFactor, dst_factor: WGPUBlendFactor }
+struct WGPUBlendState { color: WGPUBlendComponent, alpha: WGPUBlendComponent }
+struct WGPUBufferBindingLayout { next_in_chain: *, type_: WGPUBufferBindingType, has_dynamic_offset: u32, min_binding_size: u64 }
+struct WGPUBufferDescriptor { next_in_chain: *, label: WGPUStringView, usage: WGPUBufferUsage, size: u64, mapped_at_creation: u32 }
+struct WGPUBufferMapCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUMapAsyncStatus, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUChainedStruct { next: *, s_type: WGPUSType }
+struct WGPUColor { r: f64, g: f64, b: f64, a: f64 }
+struct WGPUColorTargetState { next_in_chain: *, format: WGPUTextureFormat, blend: *, write_mask: WGPUColorWriteMask }
+struct WGPUCommandBufferDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPUCommandEncoderDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPUCompatibilityModeLimits { chain: WGPUChainedStruct, max_storage_buffers_in_vertex_stage: u32, max_storage_textures_in_vertex_stage: u32, max_storage_buffers_in_fragment_stage: u32, max_storage_textures_in_fragment_stage: u32 }
+struct WGPUCompilationInfo { next_in_chain: *, message_count: usize, messages: * }
+struct WGPUCompilationInfoCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUCompilationInfoRequestStatus, *, *, *), userdata1: *, userdata2: * }
+struct WGPUCompilationMessage { next_in_chain: *, message: WGPUStringView, type_: WGPUCompilationMessageType, line_num: u64, line_pos: u64, offset: u64, length: u64 }
+struct WGPUComputePassDescriptor { next_in_chain: *, label: WGPUStringView, timestamp_writes: * }
+struct WGPUComputePipelineDescriptor { next_in_chain: *, label: WGPUStringView, layout: WGPUPipelineLayoutImpl, compute: WGPUComputeState }
+struct WGPUComputeState { next_in_chain: *, module: WGPUShaderModuleImpl, entry_point: WGPUStringView, constant_count: usize, constants: * }
+struct WGPUConstantEntry { next_in_chain: *, key: WGPUStringView, value: f64 }
+struct WGPUCreateComputePipelineAsyncCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUCreatePipelineAsyncStatus, WGPUComputePipelineImpl, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUCreateRenderPipelineAsyncCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUCreatePipelineAsyncStatus, WGPURenderPipelineImpl, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUDepthStencilState { next_in_chain: *, format: WGPUTextureFormat, depth_write_enabled: WGPUOptionalBool, depth_compare: WGPUCompareFunction, stencil_front: WGPUStencilFaceState, stencil_back: WGPUStencilFaceState, stencil_read_mask: u32, stencil_write_mask: u32, depth_bias: i32, depth_bias_slope_scale: f32, depth_bias_clamp: f32 }
+struct WGPUDeviceDescriptor { next_in_chain: *, label: WGPUStringView, required_feature_count: usize, required_features: *, required_limits: *, default_queue: WGPUQueueDescriptor, device_lost_callback_info: WGPUDeviceLostCallbackInfo, uncaptured_error_callback_info: WGPUUncapturedErrorCallbackInfo }
+struct WGPUDeviceLostCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(*, WGPUDeviceLostReason, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUExtent3D { width: u32, height: u32, depth_or_array_layers: u32 }
+struct WGPUExternalTextureBindingEntry { chain: WGPUChainedStruct, external_texture: WGPUExternalTextureImpl }
+struct WGPUExternalTextureBindingLayout { chain: WGPUChainedStruct }
+struct WGPUFragmentState { next_in_chain: *, module: WGPUShaderModuleImpl, entry_point: WGPUStringView, constant_count: usize, constants: *, target_count: usize, targets: * }
+struct WGPUFuture { id: u64 }
+struct WGPUFutureWaitInfo { future: WGPUFuture, completed: u32 }
+struct WGPUInstanceDescriptor { next_in_chain: *, required_feature_count: usize, required_features: *, required_limits: * }
+struct WGPUInstanceLimits { next_in_chain: *, timed_wait_any_max_count: usize }
+struct WGPULimits { next_in_chain: *, max_texture_dimension1d: u32, max_texture_dimension2d: u32, max_texture_dimension3d: u32, max_texture_array_layers: u32, max_bind_groups: u32, max_bind_groups_plus_vertex_buffers: u32, max_bindings_per_bind_group: u32, max_dynamic_uniform_buffers_per_pipeline_layout: u32, max_dynamic_storage_buffers_per_pipeline_layout: u32, max_sampled_textures_per_shader_stage: u32, max_samplers_per_shader_stage: u32, max_storage_buffers_per_shader_stage: u32, max_storage_textures_per_shader_stage: u32, max_uniform_buffers_per_shader_stage: u32, max_uniform_buffer_binding_size: u64, max_storage_buffer_binding_size: u64, min_uniform_buffer_offset_alignment: u32, min_storage_buffer_offset_alignment: u32, max_vertex_buffers: u32, max_buffer_size: u64, max_vertex_attributes: u32, max_vertex_buffer_array_stride: u32, max_inter_stage_shader_variables: u32, max_color_attachments: u32, max_color_attachment_bytes_per_sample: u32, max_compute_workgroup_storage_size: u32, max_compute_invocations_per_workgroup: u32, max_compute_workgroup_size_x: u32, max_compute_workgroup_size_y: u32, max_compute_workgroup_size_z: u32, max_compute_workgroups_per_dimension: u32, max_immediate_size: u32 }
+struct WGPUMultisampleState { next_in_chain: *, count: u32, mask: u32, alpha_to_coverage_enabled: u32 }
+struct WGPUOrigin3D { x: u32, y: u32, z: u32 }
+struct WGPUPassTimestampWrites { next_in_chain: *, query_set: WGPUQuerySetImpl, beginning_of_pass_write_index: u32, end_of_pass_write_index: u32 }
+struct WGPUPipelineLayoutDescriptor { next_in_chain: *, label: WGPUStringView, bind_group_layout_count: usize, bind_group_layouts: *, immediate_size: u32 }
+struct WGPUPopErrorScopeCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUPopErrorScopeStatus, WGPUErrorType, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUPrimitiveState { next_in_chain: *, topology: WGPUPrimitiveTopology, strip_index_format: WGPUIndexFormat, front_face: WGPUFrontFace, cull_mode: WGPUCullMode, unclipped_depth: u32 }
+struct WGPUQuerySetDescriptor { next_in_chain: *, label: WGPUStringView, type_: WGPUQueryType, count: u32 }
+struct WGPUQueueDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPUQueueWorkDoneCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPUQueueWorkDoneStatus, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPURenderBundleDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPURenderBundleEncoderDescriptor { next_in_chain: *, label: WGPUStringView, color_format_count: usize, color_formats: *, depth_stencil_format: WGPUTextureFormat, sample_count: u32, depth_read_only: u32, stencil_read_only: u32 }
+struct WGPURenderPassColorAttachment { next_in_chain: *, view: WGPUTextureViewImpl, depth_slice: u32, resolve_target: WGPUTextureViewImpl, load_op: WGPULoadOp, store_op: WGPUStoreOp, clear_value: WGPUColor }
+struct WGPURenderPassDepthStencilAttachment { next_in_chain: *, view: WGPUTextureViewImpl, depth_load_op: WGPULoadOp, depth_store_op: WGPUStoreOp, depth_clear_value: f32, depth_read_only: u32, stencil_load_op: WGPULoadOp, stencil_store_op: WGPUStoreOp, stencil_clear_value: u32, stencil_read_only: u32 }
+struct WGPURenderPassDescriptor { next_in_chain: *, label: WGPUStringView, color_attachment_count: usize, color_attachments: *, depth_stencil_attachment: *, occlusion_query_set: WGPUQuerySetImpl, timestamp_writes: * }
+struct WGPURenderPassMaxDrawCount { chain: WGPUChainedStruct, max_draw_count: u64 }
+struct WGPURenderPipelineDescriptor { next_in_chain: *, label: WGPUStringView, layout: WGPUPipelineLayoutImpl, vertex: WGPUVertexState, primitive: WGPUPrimitiveState, depth_stencil: *, multisample: WGPUMultisampleState, fragment: * }
+struct WGPURequestAdapterCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPURequestAdapterStatus, WGPUAdapterImpl, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPURequestAdapterOptions { next_in_chain: *, feature_level: WGPUFeatureLevel, power_preference: WGPUPowerPreference, force_fallback_adapter: u32, backend_type: WGPUBackendType, compatible_surface: WGPUSurfaceImpl }
+struct WGPURequestAdapterWebXROptions { chain: WGPUChainedStruct, xr_compatible: u32 }
+struct WGPURequestDeviceCallbackInfo { next_in_chain: *, mode: WGPUCallbackMode, callback: fn(WGPURequestDeviceStatus, WGPUDeviceImpl, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUSamplerBindingLayout { next_in_chain: *, type_: WGPUSamplerBindingType }
+struct WGPUSamplerDescriptor { next_in_chain: *, label: WGPUStringView, address_mode_u: WGPUAddressMode, address_mode_v: WGPUAddressMode, address_mode_w: WGPUAddressMode, mag_filter: WGPUFilterMode, min_filter: WGPUFilterMode, mipmap_filter: WGPUMipmapFilterMode, lod_min_clamp: f32, lod_max_clamp: f32, compare: WGPUCompareFunction, max_anisotropy: u16 }
+struct WGPUShaderModuleDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPUShaderSourceSPIRV { chain: WGPUChainedStruct, code_size: u32, code: * }
+struct WGPUShaderSourceWGSL { chain: WGPUChainedStruct, code: WGPUStringView }
+struct WGPUStencilFaceState { compare: WGPUCompareFunction, fail_op: WGPUStencilOperation, depth_fail_op: WGPUStencilOperation, pass_op: WGPUStencilOperation }
+struct WGPUStorageTextureBindingLayout { next_in_chain: *, access: WGPUStorageTextureAccess, format: WGPUTextureFormat, view_dimension: WGPUTextureViewDimension }
+struct WGPUStringView { data: cstr, length: usize }
+struct WGPUSupportedFeatures { feature_count: usize, features: * }
+struct WGPUSupportedInstanceFeatures { feature_count: usize, features: * }
+struct WGPUSupportedWGSLLanguageFeatures { feature_count: usize, features: * }
+struct WGPUSurfaceCapabilities { next_in_chain: *, usages: WGPUTextureUsage, format_count: usize, formats: *, present_mode_count: usize, present_modes: *, alpha_mode_count: usize, alpha_modes: * }
+struct WGPUSurfaceColorManagement { chain: WGPUChainedStruct, color_space: WGPUPredefinedColorSpace, tone_mapping_mode: WGPUToneMappingMode }
+struct WGPUSurfaceConfiguration { next_in_chain: *, device: WGPUDeviceImpl, format: WGPUTextureFormat, usage: WGPUTextureUsage, width: u32, height: u32, view_format_count: usize, view_formats: *, alpha_mode: WGPUCompositeAlphaMode, present_mode: WGPUPresentMode }
+struct WGPUSurfaceDescriptor { next_in_chain: *, label: WGPUStringView }
+struct WGPUSurfaceSourceAndroidNativeWindow { chain: WGPUChainedStruct, window: * }
+struct WGPUSurfaceSourceMetalLayer { chain: WGPUChainedStruct, layer: * }
+struct WGPUSurfaceSourceWaylandSurface { chain: WGPUChainedStruct, display: *, surface: * }
+struct WGPUSurfaceSourceWindowsHWND { chain: WGPUChainedStruct, hinstance: *, hwnd: * }
+struct WGPUSurfaceSourceXCBWindow { chain: WGPUChainedStruct, connection: *, window: u32 }
+struct WGPUSurfaceSourceXlibWindow { chain: WGPUChainedStruct, display: *, window: u64 }
+struct WGPUSurfaceTexture { next_in_chain: *, texture: WGPUTextureImpl, status: WGPUSurfaceGetCurrentTextureStatus }
+struct WGPUTexelCopyBufferInfo { layout: WGPUTexelCopyBufferLayout, buffer: WGPUBufferImpl }
+struct WGPUTexelCopyBufferLayout { offset: u64, bytes_per_row: u32, rows_per_image: u32 }
+struct WGPUTexelCopyTextureInfo { texture: WGPUTextureImpl, mip_level: u32, origin: WGPUOrigin3D, aspect: WGPUTextureAspect }
+struct WGPUTextureBindingLayout { next_in_chain: *, sample_type: WGPUTextureSampleType, view_dimension: WGPUTextureViewDimension, multisampled: u32 }
+struct WGPUTextureBindingViewDimension { chain: WGPUChainedStruct, texture_binding_view_dimension: WGPUTextureViewDimension }
+struct WGPUTextureComponentSwizzle { r: WGPUComponentSwizzle, g: WGPUComponentSwizzle, b: WGPUComponentSwizzle, a: WGPUComponentSwizzle }
+struct WGPUTextureComponentSwizzleDescriptor { chain: WGPUChainedStruct, swizzle: WGPUTextureComponentSwizzle }
+struct WGPUTextureDescriptor { next_in_chain: *, label: WGPUStringView, usage: WGPUTextureUsage, dimension: WGPUTextureDimension, size: WGPUExtent3D, format: WGPUTextureFormat, mip_level_count: u32, sample_count: u32, view_format_count: usize, view_formats: * }
+struct WGPUTextureViewDescriptor { next_in_chain: *, label: WGPUStringView, format: WGPUTextureFormat, dimension: WGPUTextureViewDimension, base_mip_level: u32, mip_level_count: u32, base_array_layer: u32, array_layer_count: u32, aspect: WGPUTextureAspect, usage: WGPUTextureUsage }
+struct WGPUUncapturedErrorCallbackInfo { next_in_chain: *, callback: fn(*, WGPUErrorType, WGPUStringView, *, *), userdata1: *, userdata2: * }
+struct WGPUVertexAttribute { next_in_chain: *, format: WGPUVertexFormat, offset: u64, shader_location: u32 }
+struct WGPUVertexBufferLayout { next_in_chain: *, step_mode: WGPUVertexStepMode, array_stride: u64, attribute_count: usize, attributes: * }
+struct WGPUVertexState { next_in_chain: *, module: WGPUShaderModuleImpl, entry_point: WGPUStringView, constant_count: usize, constants: *, buffer_count: usize, buffers: * }
+const WGPU_TRUE: u32 = 1
+const WGPU_FALSE: u32 = 0
+const WGPU_ARRAY_LAYER_COUNT_UNDEFINED: u32 = 4294967295
+const WGPU_COPY_STRIDE_UNDEFINED: u32 = 4294967295
+const WGPU_DEPTH_SLICE_UNDEFINED: u32 = 4294967295
+const WGPU_LIMIT_U32_UNDEFINED: u32 = 4294967295
+const WGPU_MIP_LEVEL_COUNT_UNDEFINED: u32 = 4294967295
+const WGPU_QUERY_SET_INDEX_UNDEFINED: u32 = 4294967295
+const WGPU_STRLEN: u64 = 18446744073709551615
+const WGPU_WHOLE_MAP_SIZE: u64 = 18446744073709551615
+type WGPUAdapterType = distinct i32
+impl WGPUAdapterType {
+    const DiscreteGPU: WGPUAdapterType = 1
+    const IntegratedGPU: WGPUAdapterType = 2
+    const Cpu: WGPUAdapterType = 3
+    const Unknown: WGPUAdapterType = 4
+    const Force32: WGPUAdapterType = 2147483647
+}
+type WGPUAddressMode = distinct i32
+impl WGPUAddressMode {
+    const Undefined: WGPUAddressMode = 0
+    const ClampToEdge: WGPUAddressMode = 1
+    const Repeat: WGPUAddressMode = 2
+    const MirrorRepeat: WGPUAddressMode = 3
+    const Force32: WGPUAddressMode = 2147483647
+}
+type WGPUBackendType = distinct i32
+impl WGPUBackendType {
+    const Undefined: WGPUBackendType = 0
+    const Null: WGPUBackendType = 1
+    const WebGPU: WGPUBackendType = 2
+    const D3d11: WGPUBackendType = 3
+    const D3d12: WGPUBackendType = 4
+    const Metal: WGPUBackendType = 5
+    const Vulkan: WGPUBackendType = 6
+    const OpenGL: WGPUBackendType = 7
+    const OpenGLES: WGPUBackendType = 8
+    const Force32: WGPUBackendType = 2147483647
+}
+type WGPUBlendFactor = distinct i32
+impl WGPUBlendFactor {
+    const Undefined: WGPUBlendFactor = 0
+    const Zero: WGPUBlendFactor = 1
+    const One: WGPUBlendFactor = 2
+    const Src: WGPUBlendFactor = 3
+    const OneMinusSrc: WGPUBlendFactor = 4
+    const SrcAlpha: WGPUBlendFactor = 5
+    const OneMinusSrcAlpha: WGPUBlendFactor = 6
+    const Dst: WGPUBlendFactor = 7
+    const OneMinusDst: WGPUBlendFactor = 8
+    const DstAlpha: WGPUBlendFactor = 9
+    const OneMinusDstAlpha: WGPUBlendFactor = 10
+    const SrcAlphaSaturated: WGPUBlendFactor = 11
+    const Constant: WGPUBlendFactor = 12
+    const OneMinusConstant: WGPUBlendFactor = 13
+    const Src1: WGPUBlendFactor = 14
+    const OneMinusSrc1: WGPUBlendFactor = 15
+    const Src1Alpha: WGPUBlendFactor = 16
+    const OneMinusSrc1Alpha: WGPUBlendFactor = 17
+    const Force32: WGPUBlendFactor = 2147483647
+}
+type WGPUBlendOperation = distinct i32
+impl WGPUBlendOperation {
+    const Undefined: WGPUBlendOperation = 0
+    const Add: WGPUBlendOperation = 1
+    const Subtract: WGPUBlendOperation = 2
+    const ReverseSubtract: WGPUBlendOperation = 3
+    const Min: WGPUBlendOperation = 4
+    const Max: WGPUBlendOperation = 5
+    const Force32: WGPUBlendOperation = 2147483647
+}
+type WGPUBufferBindingType = distinct i32
+impl WGPUBufferBindingType {
+    const BindingNotUsed: WGPUBufferBindingType = 0
+    const Undefined: WGPUBufferBindingType = 1
+    const Uniform: WGPUBufferBindingType = 2
+    const Storage: WGPUBufferBindingType = 3
+    const ReadOnlyStorage: WGPUBufferBindingType = 4
+    const Force32: WGPUBufferBindingType = 2147483647
+}
+type WGPUBufferMapState = distinct i32
+impl WGPUBufferMapState {
+    const Unmapped: WGPUBufferMapState = 1
+    const Pending: WGPUBufferMapState = 2
+    const Mapped: WGPUBufferMapState = 3
+    const Force32: WGPUBufferMapState = 2147483647
+}
+type WGPUCallbackMode = distinct i32
+impl WGPUCallbackMode {
+    const WaitAnyOnly: WGPUCallbackMode = 1
+    const AllowProcessEvents: WGPUCallbackMode = 2
+    const AllowSpontaneous: WGPUCallbackMode = 3
+    const Force32: WGPUCallbackMode = 2147483647
+}
+type WGPUCompareFunction = distinct i32
+impl WGPUCompareFunction {
+    const Undefined: WGPUCompareFunction = 0
+    const Never: WGPUCompareFunction = 1
+    const Less: WGPUCompareFunction = 2
+    const Equal: WGPUCompareFunction = 3
+    const LessEqual: WGPUCompareFunction = 4
+    const Greater: WGPUCompareFunction = 5
+    const NotEqual: WGPUCompareFunction = 6
+    const GreaterEqual: WGPUCompareFunction = 7
+    const Always: WGPUCompareFunction = 8
+    const Force32: WGPUCompareFunction = 2147483647
+}
+type WGPUCompilationInfoRequestStatus = distinct i32
+impl WGPUCompilationInfoRequestStatus {
+    const Success: WGPUCompilationInfoRequestStatus = 1
+    const CallbackCancelled: WGPUCompilationInfoRequestStatus = 2
+    const Force32: WGPUCompilationInfoRequestStatus = 2147483647
+}
+type WGPUCompilationMessageType = distinct i32
+impl WGPUCompilationMessageType {
+    const Error: WGPUCompilationMessageType = 1
+    const Warning: WGPUCompilationMessageType = 2
+    const Info: WGPUCompilationMessageType = 3
+    const Force32: WGPUCompilationMessageType = 2147483647
+}
+type WGPUComponentSwizzle = distinct i32
+impl WGPUComponentSwizzle {
+    const Undefined: WGPUComponentSwizzle = 0
+    const Zero: WGPUComponentSwizzle = 1
+    const One: WGPUComponentSwizzle = 2
+    const R: WGPUComponentSwizzle = 3
+    const G: WGPUComponentSwizzle = 4
+    const B: WGPUComponentSwizzle = 5
+    const A: WGPUComponentSwizzle = 6
+    const Force32: WGPUComponentSwizzle = 2147483647
+}
+type WGPUCompositeAlphaMode = distinct i32
+impl WGPUCompositeAlphaMode {
+    const Auto: WGPUCompositeAlphaMode = 0
+    const Opaque: WGPUCompositeAlphaMode = 1
+    const Premultiplied: WGPUCompositeAlphaMode = 2
+    const Unpremultiplied: WGPUCompositeAlphaMode = 3
+    const Inherit: WGPUCompositeAlphaMode = 4
+    const Force32: WGPUCompositeAlphaMode = 2147483647
+}
+type WGPUCreatePipelineAsyncStatus = distinct i32
+impl WGPUCreatePipelineAsyncStatus {
+    const Success: WGPUCreatePipelineAsyncStatus = 1
+    const CallbackCancelled: WGPUCreatePipelineAsyncStatus = 2
+    const ValidationError: WGPUCreatePipelineAsyncStatus = 3
+    const InternalError: WGPUCreatePipelineAsyncStatus = 4
+    const Force32: WGPUCreatePipelineAsyncStatus = 2147483647
+}
+type WGPUCullMode = distinct i32
+impl WGPUCullMode {
+    const Undefined: WGPUCullMode = 0
+    const None: WGPUCullMode = 1
+    const Front: WGPUCullMode = 2
+    const Back: WGPUCullMode = 3
+    const Force32: WGPUCullMode = 2147483647
+}
+type WGPUDeviceLostReason = distinct i32
+impl WGPUDeviceLostReason {
+    const Unknown: WGPUDeviceLostReason = 1
+    const Destroyed: WGPUDeviceLostReason = 2
+    const CallbackCancelled: WGPUDeviceLostReason = 3
+    const FailedCreation: WGPUDeviceLostReason = 4
+    const Force32: WGPUDeviceLostReason = 2147483647
+}
+type WGPUErrorFilter = distinct i32
+impl WGPUErrorFilter {
+    const Validation: WGPUErrorFilter = 1
+    const OutOfMemory: WGPUErrorFilter = 2
+    const Internal: WGPUErrorFilter = 3
+    const Force32: WGPUErrorFilter = 2147483647
+}
+type WGPUErrorType = distinct i32
+impl WGPUErrorType {
+    const NoError: WGPUErrorType = 1
+    const Validation: WGPUErrorType = 2
+    const OutOfMemory: WGPUErrorType = 3
+    const Internal: WGPUErrorType = 4
+    const Unknown: WGPUErrorType = 5
+    const Force32: WGPUErrorType = 2147483647
+}
+type WGPUFeatureLevel = distinct i32
+impl WGPUFeatureLevel {
+    const Undefined: WGPUFeatureLevel = 0
+    const Compatibility: WGPUFeatureLevel = 1
+    const Core: WGPUFeatureLevel = 2
+    const Force32: WGPUFeatureLevel = 2147483647
+}
+type WGPUFeatureName = distinct i32
+impl WGPUFeatureName {
+    const CoreFeaturesAndLimits: WGPUFeatureName = 1
+    const DepthClipControl: WGPUFeatureName = 2
+    const Depth32FloatStencil8: WGPUFeatureName = 3
+    const TextureCompressionBC: WGPUFeatureName = 4
+    const TextureCompressionBCSliced3D: WGPUFeatureName = 5
+    const TextureCompressionETC2: WGPUFeatureName = 6
+    const TextureCompressionASTC: WGPUFeatureName = 7
+    const TextureCompressionASTCSliced3D: WGPUFeatureName = 8
+    const TimestampQuery: WGPUFeatureName = 9
+    const IndirectFirstInstance: WGPUFeatureName = 10
+    const ShaderF16: WGPUFeatureName = 11
+    const RG11B10UfloatRenderable: WGPUFeatureName = 12
+    const BGRA8UnormStorage: WGPUFeatureName = 13
+    const Float32Filterable: WGPUFeatureName = 14
+    const Float32Blendable: WGPUFeatureName = 15
+    const ClipDistances: WGPUFeatureName = 16
+    const DualSourceBlending: WGPUFeatureName = 17
+    const Subgroups: WGPUFeatureName = 18
+    const TextureFormatsTier1: WGPUFeatureName = 19
+    const TextureFormatsTier2: WGPUFeatureName = 20
+    const PrimitiveIndex: WGPUFeatureName = 21
+    const TextureComponentSwizzle: WGPUFeatureName = 22
+    const Force32: WGPUFeatureName = 2147483647
+}
+type WGPUFilterMode = distinct i32
+impl WGPUFilterMode {
+    const Undefined: WGPUFilterMode = 0
+    const Nearest: WGPUFilterMode = 1
+    const Linear: WGPUFilterMode = 2
+    const Force32: WGPUFilterMode = 2147483647
+}
+type WGPUFrontFace = distinct i32
+impl WGPUFrontFace {
+    const Undefined: WGPUFrontFace = 0
+    const Ccw: WGPUFrontFace = 1
+    const Cw: WGPUFrontFace = 2
+    const Force32: WGPUFrontFace = 2147483647
+}
+type WGPUIndexFormat = distinct i32
+impl WGPUIndexFormat {
+    const Undefined: WGPUIndexFormat = 0
+    const Uint16: WGPUIndexFormat = 1
+    const Uint32: WGPUIndexFormat = 2
+    const Force32: WGPUIndexFormat = 2147483647
+}
+type WGPUInstanceFeatureName = distinct i32
+impl WGPUInstanceFeatureName {
+    const TimedWaitAny: WGPUInstanceFeatureName = 1
+    const ShaderSourceSPIRV: WGPUInstanceFeatureName = 2
+    const MultipleDevicesPerAdapter: WGPUInstanceFeatureName = 3
+    const Force32: WGPUInstanceFeatureName = 2147483647
+}
+type WGPULoadOp = distinct i32
+impl WGPULoadOp {
+    const Undefined: WGPULoadOp = 0
+    const Load: WGPULoadOp = 1
+    const Clear: WGPULoadOp = 2
+    const Force32: WGPULoadOp = 2147483647
+}
+type WGPUMapAsyncStatus = distinct i32
+impl WGPUMapAsyncStatus {
+    const Success: WGPUMapAsyncStatus = 1
+    const CallbackCancelled: WGPUMapAsyncStatus = 2
+    const Error: WGPUMapAsyncStatus = 3
+    const Aborted: WGPUMapAsyncStatus = 4
+    const Force32: WGPUMapAsyncStatus = 2147483647
+}
+type WGPUMipmapFilterMode = distinct i32
+impl WGPUMipmapFilterMode {
+    const Undefined: WGPUMipmapFilterMode = 0
+    const Nearest: WGPUMipmapFilterMode = 1
+    const Linear: WGPUMipmapFilterMode = 2
+    const Force32: WGPUMipmapFilterMode = 2147483647
+}
+type WGPUOptionalBool = distinct i32
+impl WGPUOptionalBool {
+    const False: WGPUOptionalBool = 0
+    const True: WGPUOptionalBool = 1
+    const Undefined: WGPUOptionalBool = 2
+    const Force32: WGPUOptionalBool = 2147483647
+}
+type WGPUPopErrorScopeStatus = distinct i32
+impl WGPUPopErrorScopeStatus {
+    const Success: WGPUPopErrorScopeStatus = 1
+    const CallbackCancelled: WGPUPopErrorScopeStatus = 2
+    const Error: WGPUPopErrorScopeStatus = 3
+    const Force32: WGPUPopErrorScopeStatus = 2147483647
+}
+type WGPUPowerPreference = distinct i32
+impl WGPUPowerPreference {
+    const Undefined: WGPUPowerPreference = 0
+    const LowPower: WGPUPowerPreference = 1
+    const HighPerformance: WGPUPowerPreference = 2
+    const Force32: WGPUPowerPreference = 2147483647
+}
+type WGPUPredefinedColorSpace = distinct i32
+impl WGPUPredefinedColorSpace {
+    const Srgb: WGPUPredefinedColorSpace = 1
+    const DisplayP3: WGPUPredefinedColorSpace = 2
+    const Force32: WGPUPredefinedColorSpace = 2147483647
+}
+type WGPUPresentMode = distinct i32
+impl WGPUPresentMode {
+    const Undefined: WGPUPresentMode = 0
+    const Fifo: WGPUPresentMode = 1
+    const FifoRelaxed: WGPUPresentMode = 2
+    const Immediate: WGPUPresentMode = 3
+    const Mailbox: WGPUPresentMode = 4
+    const Force32: WGPUPresentMode = 2147483647
+}
+type WGPUPrimitiveTopology = distinct i32
+impl WGPUPrimitiveTopology {
+    const Undefined: WGPUPrimitiveTopology = 0
+    const PointList: WGPUPrimitiveTopology = 1
+    const LineList: WGPUPrimitiveTopology = 2
+    const LineStrip: WGPUPrimitiveTopology = 3
+    const TriangleList: WGPUPrimitiveTopology = 4
+    const TriangleStrip: WGPUPrimitiveTopology = 5
+    const Force32: WGPUPrimitiveTopology = 2147483647
+}
+type WGPUQueryType = distinct i32
+impl WGPUQueryType {
+    const Occlusion: WGPUQueryType = 1
+    const Timestamp: WGPUQueryType = 2
+    const Force32: WGPUQueryType = 2147483647
+}
+type WGPUQueueWorkDoneStatus = distinct i32
+impl WGPUQueueWorkDoneStatus {
+    const Success: WGPUQueueWorkDoneStatus = 1
+    const CallbackCancelled: WGPUQueueWorkDoneStatus = 2
+    const Error: WGPUQueueWorkDoneStatus = 3
+    const Force32: WGPUQueueWorkDoneStatus = 2147483647
+}
+type WGPURequestAdapterStatus = distinct i32
+impl WGPURequestAdapterStatus {
+    const Success: WGPURequestAdapterStatus = 1
+    const CallbackCancelled: WGPURequestAdapterStatus = 2
+    const Unavailable: WGPURequestAdapterStatus = 3
+    const Error: WGPURequestAdapterStatus = 4
+    const Force32: WGPURequestAdapterStatus = 2147483647
+}
+type WGPURequestDeviceStatus = distinct i32
+impl WGPURequestDeviceStatus {
+    const Success: WGPURequestDeviceStatus = 1
+    const CallbackCancelled: WGPURequestDeviceStatus = 2
+    const Error: WGPURequestDeviceStatus = 3
+    const Force32: WGPURequestDeviceStatus = 2147483647
+}
+type WGPUSamplerBindingType = distinct i32
+impl WGPUSamplerBindingType {
+    const BindingNotUsed: WGPUSamplerBindingType = 0
+    const Undefined: WGPUSamplerBindingType = 1
+    const Filtering: WGPUSamplerBindingType = 2
+    const NonFiltering: WGPUSamplerBindingType = 3
+    const Comparison: WGPUSamplerBindingType = 4
+    const Force32: WGPUSamplerBindingType = 2147483647
+}
+type WGPUStatus = distinct i32
+impl WGPUStatus {
+    const Success: WGPUStatus = 1
+    const Error: WGPUStatus = 2
+    const Force32: WGPUStatus = 2147483647
+}
+type WGPUStencilOperation = distinct i32
+impl WGPUStencilOperation {
+    const Undefined: WGPUStencilOperation = 0
+    const Keep: WGPUStencilOperation = 1
+    const Zero: WGPUStencilOperation = 2
+    const Replace: WGPUStencilOperation = 3
+    const Invert: WGPUStencilOperation = 4
+    const IncrementClamp: WGPUStencilOperation = 5
+    const DecrementClamp: WGPUStencilOperation = 6
+    const IncrementWrap: WGPUStencilOperation = 7
+    const DecrementWrap: WGPUStencilOperation = 8
+    const Force32: WGPUStencilOperation = 2147483647
+}
+type WGPUStorageTextureAccess = distinct i32
+impl WGPUStorageTextureAccess {
+    const BindingNotUsed: WGPUStorageTextureAccess = 0
+    const Undefined: WGPUStorageTextureAccess = 1
+    const WriteOnly: WGPUStorageTextureAccess = 2
+    const ReadOnly: WGPUStorageTextureAccess = 3
+    const ReadWrite: WGPUStorageTextureAccess = 4
+    const Force32: WGPUStorageTextureAccess = 2147483647
+}
+type WGPUStoreOp = distinct i32
+impl WGPUStoreOp {
+    const Undefined: WGPUStoreOp = 0
+    const Store: WGPUStoreOp = 1
+    const Discard: WGPUStoreOp = 2
+    const Force32: WGPUStoreOp = 2147483647
+}
+type WGPUSType = distinct i32
+impl WGPUSType {
+    const ShaderSourceSPIRV: WGPUSType = 1
+    const ShaderSourceWGSL: WGPUSType = 2
+    const RenderPassMaxDrawCount: WGPUSType = 3
+    const SurfaceSourceMetalLayer: WGPUSType = 4
+    const SurfaceSourceWindowsHWND: WGPUSType = 5
+    const SurfaceSourceXlibWindow: WGPUSType = 6
+    const SurfaceSourceWaylandSurface: WGPUSType = 7
+    const SurfaceSourceAndroidNativeWindow: WGPUSType = 8
+    const SurfaceSourceXCBWindow: WGPUSType = 9
+    const SurfaceColorManagement: WGPUSType = 10
+    const RequestAdapterWebXROptions: WGPUSType = 11
+    const TextureComponentSwizzleDescriptor: WGPUSType = 12
+    const ExternalTextureBindingLayout: WGPUSType = 13
+    const ExternalTextureBindingEntry: WGPUSType = 14
+    const CompatibilityModeLimits: WGPUSType = 15
+    const TextureBindingViewDimension: WGPUSType = 16
+    const Force32: WGPUSType = 2147483647
+}
+type WGPUSurfaceGetCurrentTextureStatus = distinct i32
+impl WGPUSurfaceGetCurrentTextureStatus {
+    const SuccessOptimal: WGPUSurfaceGetCurrentTextureStatus = 1
+    const SuccessSuboptimal: WGPUSurfaceGetCurrentTextureStatus = 2
+    const Timeout: WGPUSurfaceGetCurrentTextureStatus = 3
+    const Outdated: WGPUSurfaceGetCurrentTextureStatus = 4
+    const Lost: WGPUSurfaceGetCurrentTextureStatus = 5
+    const Error: WGPUSurfaceGetCurrentTextureStatus = 6
+    const Force32: WGPUSurfaceGetCurrentTextureStatus = 2147483647
+}
+type WGPUTextureAspect = distinct i32
+impl WGPUTextureAspect {
+    const Undefined: WGPUTextureAspect = 0
+    const All: WGPUTextureAspect = 1
+    const StencilOnly: WGPUTextureAspect = 2
+    const DepthOnly: WGPUTextureAspect = 3
+    const Force32: WGPUTextureAspect = 2147483647
+}
+type WGPUTextureDimension = distinct i32
+impl WGPUTextureDimension {
+    const Undefined: WGPUTextureDimension = 0
+    const _1D: WGPUTextureDimension = 1
+    const _2D: WGPUTextureDimension = 2
+    const _3D: WGPUTextureDimension = 3
+    const Force32: WGPUTextureDimension = 2147483647
+}
+type WGPUTextureFormat = distinct i32
+impl WGPUTextureFormat {
+    const Undefined: WGPUTextureFormat = 0
+    const R8Unorm: WGPUTextureFormat = 1
+    const R8Snorm: WGPUTextureFormat = 2
+    const R8Uint: WGPUTextureFormat = 3
+    const R8Sint: WGPUTextureFormat = 4
+    const R16Unorm: WGPUTextureFormat = 5
+    const R16Snorm: WGPUTextureFormat = 6
+    const R16Uint: WGPUTextureFormat = 7
+    const R16Sint: WGPUTextureFormat = 8
+    const R16Float: WGPUTextureFormat = 9
+    const RG8Unorm: WGPUTextureFormat = 10
+    const RG8Snorm: WGPUTextureFormat = 11
+    const RG8Uint: WGPUTextureFormat = 12
+    const RG8Sint: WGPUTextureFormat = 13
+    const R32Float: WGPUTextureFormat = 14
+    const R32Uint: WGPUTextureFormat = 15
+    const R32Sint: WGPUTextureFormat = 16
+    const RG16Unorm: WGPUTextureFormat = 17
+    const RG16Snorm: WGPUTextureFormat = 18
+    const RG16Uint: WGPUTextureFormat = 19
+    const RG16Sint: WGPUTextureFormat = 20
+    const RG16Float: WGPUTextureFormat = 21
+    const RGBA8Unorm: WGPUTextureFormat = 22
+    const RGBA8UnormSrgb: WGPUTextureFormat = 23
+    const RGBA8Snorm: WGPUTextureFormat = 24
+    const RGBA8Uint: WGPUTextureFormat = 25
+    const RGBA8Sint: WGPUTextureFormat = 26
+    const BGRA8Unorm: WGPUTextureFormat = 27
+    const BGRA8UnormSrgb: WGPUTextureFormat = 28
+    const RGB10A2Uint: WGPUTextureFormat = 29
+    const RGB10A2Unorm: WGPUTextureFormat = 30
+    const RG11B10Ufloat: WGPUTextureFormat = 31
+    const RGB9E5Ufloat: WGPUTextureFormat = 32
+    const RG32Float: WGPUTextureFormat = 33
+    const RG32Uint: WGPUTextureFormat = 34
+    const RG32Sint: WGPUTextureFormat = 35
+    const RGBA16Unorm: WGPUTextureFormat = 36
+    const RGBA16Snorm: WGPUTextureFormat = 37
+    const RGBA16Uint: WGPUTextureFormat = 38
+    const RGBA16Sint: WGPUTextureFormat = 39
+    const RGBA16Float: WGPUTextureFormat = 40
+    const RGBA32Float: WGPUTextureFormat = 41
+    const RGBA32Uint: WGPUTextureFormat = 42
+    const RGBA32Sint: WGPUTextureFormat = 43
+    const Stencil8: WGPUTextureFormat = 44
+    const Depth16Unorm: WGPUTextureFormat = 45
+    const Depth24Plus: WGPUTextureFormat = 46
+    const Depth24PlusStencil8: WGPUTextureFormat = 47
+    const Depth32Float: WGPUTextureFormat = 48
+    const Depth32FloatStencil8: WGPUTextureFormat = 49
+    const BC1RGBAUnorm: WGPUTextureFormat = 50
+    const BC1RGBAUnormSrgb: WGPUTextureFormat = 51
+    const BC2RGBAUnorm: WGPUTextureFormat = 52
+    const BC2RGBAUnormSrgb: WGPUTextureFormat = 53
+    const BC3RGBAUnorm: WGPUTextureFormat = 54
+    const BC3RGBAUnormSrgb: WGPUTextureFormat = 55
+    const BC4RUnorm: WGPUTextureFormat = 56
+    const BC4RSnorm: WGPUTextureFormat = 57
+    const BC5RGUnorm: WGPUTextureFormat = 58
+    const BC5RGSnorm: WGPUTextureFormat = 59
+    const BC6HRGBUfloat: WGPUTextureFormat = 60
+    const BC6HRGBFloat: WGPUTextureFormat = 61
+    const BC7RGBAUnorm: WGPUTextureFormat = 62
+    const BC7RGBAUnormSrgb: WGPUTextureFormat = 63
+    const ETC2RGB8Unorm: WGPUTextureFormat = 64
+    const ETC2RGB8UnormSrgb: WGPUTextureFormat = 65
+    const ETC2RGB8A1Unorm: WGPUTextureFormat = 66
+    const ETC2RGB8A1UnormSrgb: WGPUTextureFormat = 67
+    const ETC2RGBA8Unorm: WGPUTextureFormat = 68
+    const ETC2RGBA8UnormSrgb: WGPUTextureFormat = 69
+    const EACR11Unorm: WGPUTextureFormat = 70
+    const EACR11Snorm: WGPUTextureFormat = 71
+    const EACRG11Unorm: WGPUTextureFormat = 72
+    const EACRG11Snorm: WGPUTextureFormat = 73
+    const ASTC4x4Unorm: WGPUTextureFormat = 74
+    const ASTC4x4UnormSrgb: WGPUTextureFormat = 75
+    const ASTC5x4Unorm: WGPUTextureFormat = 76
+    const ASTC5x4UnormSrgb: WGPUTextureFormat = 77
+    const ASTC5x5Unorm: WGPUTextureFormat = 78
+    const ASTC5x5UnormSrgb: WGPUTextureFormat = 79
+    const ASTC6x5Unorm: WGPUTextureFormat = 80
+    const ASTC6x5UnormSrgb: WGPUTextureFormat = 81
+    const ASTC6x6Unorm: WGPUTextureFormat = 82
+    const ASTC6x6UnormSrgb: WGPUTextureFormat = 83
+    const ASTC8x5Unorm: WGPUTextureFormat = 84
+    const ASTC8x5UnormSrgb: WGPUTextureFormat = 85
+    const ASTC8x6Unorm: WGPUTextureFormat = 86
+    const ASTC8x6UnormSrgb: WGPUTextureFormat = 87
+    const ASTC8x8Unorm: WGPUTextureFormat = 88
+    const ASTC8x8UnormSrgb: WGPUTextureFormat = 89
+    const ASTC10x5Unorm: WGPUTextureFormat = 90
+    const ASTC10x5UnormSrgb: WGPUTextureFormat = 91
+    const ASTC10x6Unorm: WGPUTextureFormat = 92
+    const ASTC10x6UnormSrgb: WGPUTextureFormat = 93
+    const ASTC10x8Unorm: WGPUTextureFormat = 94
+    const ASTC10x8UnormSrgb: WGPUTextureFormat = 95
+    const ASTC10x10Unorm: WGPUTextureFormat = 96
+    const ASTC10x10UnormSrgb: WGPUTextureFormat = 97
+    const ASTC12x10Unorm: WGPUTextureFormat = 98
+    const ASTC12x10UnormSrgb: WGPUTextureFormat = 99
+    const ASTC12x12Unorm: WGPUTextureFormat = 100
+    const ASTC12x12UnormSrgb: WGPUTextureFormat = 101
+    const Force32: WGPUTextureFormat = 2147483647
+}
+type WGPUTextureSampleType = distinct i32
+impl WGPUTextureSampleType {
+    const BindingNotUsed: WGPUTextureSampleType = 0
+    const Undefined: WGPUTextureSampleType = 1
+    const Float: WGPUTextureSampleType = 2
+    const UnfilterableFloat: WGPUTextureSampleType = 3
+    const Depth: WGPUTextureSampleType = 4
+    const Sint: WGPUTextureSampleType = 5
+    const Uint: WGPUTextureSampleType = 6
+    const Force32: WGPUTextureSampleType = 2147483647
+}
+type WGPUTextureViewDimension = distinct i32
+impl WGPUTextureViewDimension {
+    const Undefined: WGPUTextureViewDimension = 0
+    const _1D: WGPUTextureViewDimension = 1
+    const _2D: WGPUTextureViewDimension = 2
+    const _2DArray: WGPUTextureViewDimension = 3
+    const Cube: WGPUTextureViewDimension = 4
+    const CubeArray: WGPUTextureViewDimension = 5
+    const _3D: WGPUTextureViewDimension = 6
+    const Force32: WGPUTextureViewDimension = 2147483647
+}
+type WGPUToneMappingMode = distinct i32
+impl WGPUToneMappingMode {
+    const Standard: WGPUToneMappingMode = 1
+    const Extended: WGPUToneMappingMode = 2
+    const Force32: WGPUToneMappingMode = 2147483647
+}
+type WGPUVertexFormat = distinct i32
+impl WGPUVertexFormat {
+    const Uint8: WGPUVertexFormat = 1
+    const Uint8x2: WGPUVertexFormat = 2
+    const Uint8x4: WGPUVertexFormat = 3
+    const Sint8: WGPUVertexFormat = 4
+    const Sint8x2: WGPUVertexFormat = 5
+    const Sint8x4: WGPUVertexFormat = 6
+    const Unorm8: WGPUVertexFormat = 7
+    const Unorm8x2: WGPUVertexFormat = 8
+    const Unorm8x4: WGPUVertexFormat = 9
+    const Snorm8: WGPUVertexFormat = 10
+    const Snorm8x2: WGPUVertexFormat = 11
+    const Snorm8x4: WGPUVertexFormat = 12
+    const Uint16: WGPUVertexFormat = 13
+    const Uint16x2: WGPUVertexFormat = 14
+    const Uint16x4: WGPUVertexFormat = 15
+    const Sint16: WGPUVertexFormat = 16
+    const Sint16x2: WGPUVertexFormat = 17
+    const Sint16x4: WGPUVertexFormat = 18
+    const Unorm16: WGPUVertexFormat = 19
+    const Unorm16x2: WGPUVertexFormat = 20
+    const Unorm16x4: WGPUVertexFormat = 21
+    const Snorm16: WGPUVertexFormat = 22
+    const Snorm16x2: WGPUVertexFormat = 23
+    const Snorm16x4: WGPUVertexFormat = 24
+    const Float16: WGPUVertexFormat = 25
+    const Float16x2: WGPUVertexFormat = 26
+    const Float16x4: WGPUVertexFormat = 27
+    const Float32: WGPUVertexFormat = 28
+    const Float32x2: WGPUVertexFormat = 29
+    const Float32x3: WGPUVertexFormat = 30
+    const Float32x4: WGPUVertexFormat = 31
+    const Uint32: WGPUVertexFormat = 32
+    const Uint32x2: WGPUVertexFormat = 33
+    const Uint32x3: WGPUVertexFormat = 34
+    const Uint32x4: WGPUVertexFormat = 35
+    const Sint32: WGPUVertexFormat = 36
+    const Sint32x2: WGPUVertexFormat = 37
+    const Sint32x3: WGPUVertexFormat = 38
+    const Sint32x4: WGPUVertexFormat = 39
+    const Unorm1010102: WGPUVertexFormat = 40
+    const Unorm8x4BGRA: WGPUVertexFormat = 41
+    const Force32: WGPUVertexFormat = 2147483647
+}
+type WGPUVertexStepMode = distinct i32
+impl WGPUVertexStepMode {
+    const Undefined: WGPUVertexStepMode = 0
+    const Vertex: WGPUVertexStepMode = 1
+    const Instance: WGPUVertexStepMode = 2
+    const Force32: WGPUVertexStepMode = 2147483647
+}
+type WGPUWaitStatus = distinct i32
+impl WGPUWaitStatus {
+    const Success: WGPUWaitStatus = 1
+    const TimedOut: WGPUWaitStatus = 2
+    const Error: WGPUWaitStatus = 3
+    const Force32: WGPUWaitStatus = 2147483647
+}
+type WGPUWGSLLanguageFeatureName = distinct i32
+impl WGPUWGSLLanguageFeatureName {
+    const ReadonlyAndReadwriteStorageTextures: WGPUWGSLLanguageFeatureName = 1
+    const Packed4x8IntegerDotProduct: WGPUWGSLLanguageFeatureName = 2
+    const UnrestrictedPointerParameters: WGPUWGSLLanguageFeatureName = 3
+    const PointerCompositeAccess: WGPUWGSLLanguageFeatureName = 4
+    const UniformBufferStandardLayout: WGPUWGSLLanguageFeatureName = 5
+    const SubgroupId: WGPUWGSLLanguageFeatureName = 6
+    const TextureAndSamplerLet: WGPUWGSLLanguageFeatureName = 7
+    const SubgroupUniformity: WGPUWGSLLanguageFeatureName = 8
+    const TextureFormatsTier1: WGPUWGSLLanguageFeatureName = 9
+    const LinearIndexing: WGPUWGSLLanguageFeatureName = 10
+    const Force32: WGPUWGSLLanguageFeatureName = 2147483647
+}
+type WGPUBufferUsage = distinct u64
+impl WGPUBufferUsage {
+    const None: WGPUBufferUsage = 0
+    const MapRead: WGPUBufferUsage = 1
+    const MapWrite: WGPUBufferUsage = 2
+    const CopySrc: WGPUBufferUsage = 4
+    const CopyDst: WGPUBufferUsage = 8
+    const Index: WGPUBufferUsage = 16
+    const Vertex: WGPUBufferUsage = 32
+    const Uniform: WGPUBufferUsage = 64
+    const Storage: WGPUBufferUsage = 128
+    const Indirect: WGPUBufferUsage = 256
+    const QueryResolve: WGPUBufferUsage = 512
+}
+type WGPUColorWriteMask = distinct u64
+impl WGPUColorWriteMask {
+    const None: WGPUColorWriteMask = 0
+    const Red: WGPUColorWriteMask = 1
+    const Green: WGPUColorWriteMask = 2
+    const Blue: WGPUColorWriteMask = 4
+    const Alpha: WGPUColorWriteMask = 8
+    const All: WGPUColorWriteMask = 15
+}
+type WGPUMapMode = distinct u64
+impl WGPUMapMode {
+    const None: WGPUMapMode = 0
+    const Read: WGPUMapMode = 1
+    const Write: WGPUMapMode = 2
+}
+type WGPUShaderStage = distinct u64
+impl WGPUShaderStage {
+    const None: WGPUShaderStage = 0
+    const Vertex: WGPUShaderStage = 1
+    const Fragment: WGPUShaderStage = 2
+    const Compute: WGPUShaderStage = 4
+}
+type WGPUTextureUsage = distinct u64
+impl WGPUTextureUsage {
+    const None: WGPUTextureUsage = 0
+    const CopySrc: WGPUTextureUsage = 1
+    const CopyDst: WGPUTextureUsage = 2
+    const TextureBinding: WGPUTextureUsage = 4
+    const StorageBinding: WGPUTextureUsage = 8
+    const RenderAttachment: WGPUTextureUsage = 16
+    const TransientAttachment: WGPUTextureUsage = 32
+}
+const WGPU_DEPTH_CLEAR_VALUE_UNDEFINED: f32 = 0.0 / 0.0
+const WGPU_LIMIT_U64_UNDEFINED: u64 = 18446744073709551615
+const WGPU_WHOLE_SIZE: u64 = 18446744073709551615
+impl WGPUAdapterInfo {
+    const INIT: WGPUAdapterInfo = … (909f784bca08b565)
+}
+impl WGPUBindGroupDescriptor {
+    const INIT: WGPUBindGroupDescriptor = … (46850ae3dbb97bcb)
+}
+impl WGPUBindGroupEntry {
+    const INIT: WGPUBindGroupEntry = … (59b69b0807b18c74)
+}
+impl WGPUBindGroupLayoutDescriptor {
+    const INIT: WGPUBindGroupLayoutDescriptor = … (5e77e45c59ca95fb)
+}
+impl WGPUBindGroupLayoutEntry {
+    const INIT: WGPUBindGroupLayoutEntry = … (a21ccff2c8d5b621)
+}
+impl WGPUBlendComponent {
+    const INIT: WGPUBlendComponent = … (c5677844978a2cd3)
+}
+impl WGPUBlendState {
+    const INIT: WGPUBlendState = … (78348bdadf48bb77)
+}
+impl WGPUBufferBindingLayout {
+    const INIT: WGPUBufferBindingLayout = … (1c16b63a1893e699)
+}
+impl WGPUBufferDescriptor {
+    const INIT: WGPUBufferDescriptor = … (bb0aba3e57dff6ae)
+}
+impl WGPUBufferMapCallbackInfo {
+    const INIT: WGPUBufferMapCallbackInfo = … (990a6cdb2ce3044b)
+}
+impl WGPUColor {
+    const INIT: WGPUColor = WGPUColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+}
+impl WGPUColorTargetState {
+    const INIT: WGPUColorTargetState = … (d096a5630e2ba9c7)
+}
+impl WGPUCommandBufferDescriptor {
+    const INIT: WGPUCommandBufferDescriptor = … (6c02bfc9c0a3c9ce)
+}
+impl WGPUCommandEncoderDescriptor {
+    const INIT: WGPUCommandEncoderDescriptor = … (725e14d4c415a87a)
+}
+impl WGPUCompatibilityModeLimits {
+    const INIT: WGPUCompatibilityModeLimits = … (2176ea1503a050f0)
+}
+impl WGPUCompilationInfo {
+    const INIT: WGPUCompilationInfo = … (32a9c633837004b1)
+}
+impl WGPUCompilationInfoCallbackInfo {
+    const INIT: WGPUCompilationInfoCallbackInfo = … (c133a043780989fe)
+}
+impl WGPUCompilationMessage {
+    const INIT: WGPUCompilationMessage = … (ed1032de0d2eea71)
+}
+impl WGPUComputePassDescriptor {
+    const INIT: WGPUComputePassDescriptor = … (17cc5a5c551c007c)
+}
+impl WGPUComputePipelineDescriptor {
+    const INIT: WGPUComputePipelineDescriptor = … (dde9b9344da43940)
+}
+impl WGPUComputeState {
+    const INIT: WGPUComputeState = … (c99f34fbe7c8699c)
+}
+impl WGPUConstantEntry {
+    const INIT: WGPUConstantEntry = … (b6b97b535723e44e)
+}
+impl WGPUCreateComputePipelineAsyncCallbackInfo {
+    const INIT: WGPUCreateComputePipelineAsyncCallbackInfo = … (24c4e60012c75cac)
+}
+impl WGPUCreateRenderPipelineAsyncCallbackInfo {
+    const INIT: WGPUCreateRenderPipelineAsyncCallbackInfo = … (907a8b07239e360d)
+}
+impl WGPUDepthStencilState {
+    const INIT: WGPUDepthStencilState = … (d03699bc1d940361)
+}
+impl WGPUDeviceDescriptor {
+    const INIT: WGPUDeviceDescriptor = … (35d89b726cf9c75c)
+}
+impl WGPUDeviceLostCallbackInfo {
+    const INIT: WGPUDeviceLostCallbackInfo = … (82965f79a421f467)
+}
+impl WGPUExtent3D {
+    const INIT: WGPUExtent3D = … (96e7a4dfe3a510fa)
+}
+impl WGPUExternalTextureBindingEntry {
+    const INIT: WGPUExternalTextureBindingEntry = … (d9efd82508f266cd)
+}
+impl WGPUExternalTextureBindingLayout {
+    const INIT: WGPUExternalTextureBindingLayout = … (82e26108ae98d754)
+}
+impl WGPUFragmentState {
+    const INIT: WGPUFragmentState = … (97d4bd1a18575d36)
+}
+impl WGPUFuture {
+    const INIT: WGPUFuture = WGPUFuture { id: 0 }
+}
+impl WGPUFutureWaitInfo {
+    const INIT: WGPUFutureWaitInfo = … (deab81e6484ab992)
+}
+impl WGPUInstanceDescriptor {
+    const INIT: WGPUInstanceDescriptor = … (0b16f7b01124f736)
+}
+impl WGPUInstanceLimits {
+    const INIT: WGPUInstanceLimits = … (9f642b651bcb504b)
+}
+impl WGPULimits {
+    const INIT: WGPULimits = … (82c7a0a934370fb1)
+}
+impl WGPUMultisampleState {
+    const INIT: WGPUMultisampleState = … (19497ba5bfbedd4f)
+}
+impl WGPUOrigin3D {
+    const INIT: WGPUOrigin3D = WGPUOrigin3D { x: 0, y: 0, z: 0 }
+}
+impl WGPUPassTimestampWrites {
+    const INIT: WGPUPassTimestampWrites = … (0c8ec095750ff96d)
+}
+impl WGPUPipelineLayoutDescriptor {
+    const INIT: WGPUPipelineLayoutDescriptor = … (2234394796802717)
+}
+impl WGPUPopErrorScopeCallbackInfo {
+    const INIT: WGPUPopErrorScopeCallbackInfo = … (6429e407cc37bedc)
+}
+impl WGPUPrimitiveState {
+    const INIT: WGPUPrimitiveState = … (79a7206b5faf48c0)
+}
+impl WGPUQuerySetDescriptor {
+    const INIT: WGPUQuerySetDescriptor = … (2adbd9455197bbc5)
+}
+impl WGPUQueueDescriptor {
+    const INIT: WGPUQueueDescriptor = … (00d69c2827e01476)
+}
+impl WGPUQueueWorkDoneCallbackInfo {
+    const INIT: WGPUQueueWorkDoneCallbackInfo = … (e8fd30e029024339)
+}
+impl WGPURenderBundleDescriptor {
+    const INIT: WGPURenderBundleDescriptor = … (6b0e681bde699e6f)
+}
+impl WGPURenderBundleEncoderDescriptor {
+    const INIT: WGPURenderBundleEncoderDescriptor = … (066c5feffbc49ddb)
+}
+impl WGPURenderPassColorAttachment {
+    const INIT: WGPURenderPassColorAttachment = … (7554e94b0a0ef87d)
+}
+impl WGPURenderPassDepthStencilAttachment {
+    const INIT: WGPURenderPassDepthStencilAttachment = … (15224847ff08b6ac)
+}
+impl WGPURenderPassDescriptor {
+    const INIT: WGPURenderPassDescriptor = … (3a5f5de66386eea1)
+}
+impl WGPURenderPassMaxDrawCount {
+    const INIT: WGPURenderPassMaxDrawCount = … (07fc6a02bdc4e4c8)
+}
+impl WGPURenderPipelineDescriptor {
+    const INIT: WGPURenderPipelineDescriptor = … (4a87591f4609a773)
+}
+impl WGPURequestAdapterCallbackInfo {
+    const INIT: WGPURequestAdapterCallbackInfo = … (cfbc09b78add3b5f)
+}
+impl WGPURequestAdapterOptions {
+    const INIT: WGPURequestAdapterOptions = … (dc8faf9d5a07c03d)
+}
+impl WGPURequestAdapterWebXROptions {
+    const INIT: WGPURequestAdapterWebXROptions = … (ee685d6903499183)
+}
+impl WGPURequestDeviceCallbackInfo {
+    const INIT: WGPURequestDeviceCallbackInfo = … (24b1abb01f61460e)
+}
+impl WGPUSamplerBindingLayout {
+    const INIT: WGPUSamplerBindingLayout = … (45b8fa037484dc31)
+}
+impl WGPUSamplerDescriptor {
+    const INIT: WGPUSamplerDescriptor = … (6abb73aec231888a)
+}
+impl WGPUShaderModuleDescriptor {
+    const INIT: WGPUShaderModuleDescriptor = … (85af75d7a9f1a848)
+}
+impl WGPUShaderSourceSPIRV {
+    const INIT: WGPUShaderSourceSPIRV = … (a8cd15e3a24bd716)
+}
+impl WGPUShaderSourceWGSL {
+    const INIT: WGPUShaderSourceWGSL = … (4f662f5258fe9c68)
+}
+impl WGPUStencilFaceState {
+    const INIT: WGPUStencilFaceState = … (56df4bccc8943832)
+}
+impl WGPUStorageTextureBindingLayout {
+    const INIT: WGPUStorageTextureBindingLayout = … (dd3e7569dc1bc1a2)
+}
+impl WGPUStringView {
+    const INIT: WGPUStringView = … (3693f5c1dbf22b22)
+}
+impl WGPUSupportedFeatures {
+    const INIT: WGPUSupportedFeatures = … (84155c8acc94edfe)
+}
+impl WGPUSupportedInstanceFeatures {
+    const INIT: WGPUSupportedInstanceFeatures = … (34b3c91b0670d7f3)
+}
+impl WGPUSupportedWGSLLanguageFeatures {
+    const INIT: WGPUSupportedWGSLLanguageFeatures = … (66561dfac0ac556f)
+}
+impl WGPUSurfaceCapabilities {
+    const INIT: WGPUSurfaceCapabilities = … (ec1d9e45090f8af0)
+}
+impl WGPUSurfaceColorManagement {
+    const INIT: WGPUSurfaceColorManagement = … (056d2c617fa536a5)
+}
+impl WGPUSurfaceConfiguration {
+    const INIT: WGPUSurfaceConfiguration = … (4597d6edbd85fc87)
+}
+impl WGPUSurfaceDescriptor {
+    const INIT: WGPUSurfaceDescriptor = … (c6c28818d3f23c32)
+}
+impl WGPUSurfaceSourceAndroidNativeWindow {
+    const INIT: WGPUSurfaceSourceAndroidNativeWindow = … (1fca75c1556ce294)
+}
+impl WGPUSurfaceSourceMetalLayer {
+    const INIT: WGPUSurfaceSourceMetalLayer = … (98ad4fe2fd0581bb)
+}
+impl WGPUSurfaceSourceWaylandSurface {
+    const INIT: WGPUSurfaceSourceWaylandSurface = … (0d8594705b1ea633)
+}
+impl WGPUSurfaceSourceWindowsHWND {
+    const INIT: WGPUSurfaceSourceWindowsHWND = … (eb07a7c529b3af6c)
+}
+impl WGPUSurfaceSourceXCBWindow {
+    const INIT: WGPUSurfaceSourceXCBWindow = … (6294497edc5b5722)
+}
+impl WGPUSurfaceSourceXlibWindow {
+    const INIT: WGPUSurfaceSourceXlibWindow = … (bcc45795f7e13cfc)
+}
+impl WGPUSurfaceTexture {
+    const INIT: WGPUSurfaceTexture = … (1b3f6af3b0052ab4)
+}
+impl WGPUTexelCopyBufferInfo {
+    const INIT: WGPUTexelCopyBufferInfo = … (856463c4f3a0601b)
+}
+impl WGPUTexelCopyBufferLayout {
+    const INIT: WGPUTexelCopyBufferLayout = … (34378f974a693ba5)
+}
+impl WGPUTexelCopyTextureInfo {
+    const INIT: WGPUTexelCopyTextureInfo = … (a5083112ce7c85ae)
+}
+impl WGPUTextureBindingLayout {
+    const INIT: WGPUTextureBindingLayout = … (4b08df01a20c7534)
+}
+impl WGPUTextureBindingViewDimension {
+    const INIT: WGPUTextureBindingViewDimension = … (5194b13c93b8478b)
+}
+impl WGPUTextureComponentSwizzle {
+    const INIT: WGPUTextureComponentSwizzle = … (7def6ee19937b982)
+}
+impl WGPUTextureComponentSwizzleDescriptor {
+    const INIT: WGPUTextureComponentSwizzleDescriptor = … (156f2f6916f1a4ef)
+}
+impl WGPUTextureDescriptor {
+    const INIT: WGPUTextureDescriptor = … (1250b949e584125b)
+}
+impl WGPUTextureViewDescriptor {
+    const INIT: WGPUTextureViewDescriptor = … (a72d32af6cce045a)
+}
+impl WGPUUncapturedErrorCallbackInfo {
+    const INIT: WGPUUncapturedErrorCallbackInfo = … (487deefb09568a17)
+}
+impl WGPUVertexAttribute {
+    const INIT: WGPUVertexAttribute = … (4a47cbc684b48c92)
+}
+impl WGPUVertexBufferLayout {
+    const INIT: WGPUVertexBufferLayout = … (8131615b444433b7)
+}
+impl WGPUVertexState {
+    const INIT: WGPUVertexState = … (1ae14c99735a7706)
+}
+struct WGPUAdapterImpl
+struct WGPUBindGroupImpl
+struct WGPUBindGroupLayoutImpl
+struct WGPUBufferImpl
+struct WGPUCommandBufferImpl
+struct WGPUCommandEncoderImpl
+struct WGPUComputePassEncoderImpl
+struct WGPUComputePipelineImpl
+struct WGPUDeviceImpl
+struct WGPUExternalTextureImpl
+struct WGPUInstanceImpl
+struct WGPUPipelineLayoutImpl
+struct WGPUQuerySetImpl
+struct WGPUQueueImpl
+struct WGPURenderBundleEncoderImpl
+struct WGPURenderBundleImpl
+struct WGPURenderPassEncoderImpl
+struct WGPURenderPipelineImpl
+struct WGPUSamplerImpl
+struct WGPUShaderModuleImpl
+struct WGPUSurfaceImpl
+struct WGPUTextureImpl
+struct WGPUTextureViewImpl
