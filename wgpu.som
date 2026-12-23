@@ -6,7 +6,7 @@
         pkg fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
     }
 } else {
-    use extern "wgpu_native" from "webgpu.h"
+    use wgpu_native
     extern {
         /// wgpu-native's own, from `wgpu.h`: nanoseconds a timestamp's tick is.
         mod fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
