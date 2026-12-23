@@ -256,6 +256,9 @@ fn items_of<T>() -> Items = Items { outputs: outputs_of<T>(), bytes: size_of<T>(
 @Copy
 struct DrawnTo { format: WGPUTextureFormat, written: bool }
 
+/// How much further off than its lines what hides a wireframe's others is, in the smallest steps of its depth.
+@const HIDING_BIAS: i32 = 16
+
 /// wgpu-native's `WGPUPrimitiveStateExtras`.
 struct PrimitiveExtras { chain: WGPUChainedStruct, polygon_mode: u32, conservative: u32 }
 
@@ -279,9 +282,12 @@ struct Recipe {
     slope_bias: f32
     samples: u32
     culled: bool
-    /// Its triangles' edges, not what's in them.
-    lines: bool
+    shown: Shown
 }
+
+/// How much of its triangles a material draws: all of them; only their depths, a little further off, which hide what's behind them; or only their edges.
+@Copy @Eq
+enum Shown { Whole, Hiding, Edges }
 
 @task
 fn made_beside<A>(recipe: Recipe) -> Made<WGPURenderPipelineImpl> = recipe.made<A>()
@@ -336,6 +342,8 @@ pub struct Material<A, U, K> {
     culled: bool
     /// It drawn as lines (`Gpu::wireframe`), once it has been.
     lines: WGPURenderPipelineImpl?
+    /// It drawn as what hides the lines behind it (`Gpu::hide_lines`), once it has been.
+    hiding: WGPURenderPipelineImpl?
 }
 
 impl<A, P> Material<A, (), P> {
@@ -369,6 +377,7 @@ impl<A, P> Material<A, (), P> {
             reversed: false
             culled: false
             lines: none
+            hiding: none
         }
     }
 }
@@ -417,6 +426,7 @@ impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shader
             reversed: false
             culled: false
             lines: none
+            hiding: none
         }
     }
 }
@@ -457,6 +467,7 @@ impl<A, U, P> Material<A, U, P> {
             reversed: false
             culled: false
             lines: none
+            hiding: none
         }
     }
 }
@@ -519,6 +530,7 @@ impl<A, U> Material<A, U, DepthOnly> {
             reversed: false
             culled: false
             lines: none
+            hiding: none
         }
     }
 
@@ -1320,12 +1332,14 @@ impl<A, U, K> Material<A, U, K> {
         self.pipeline = self.versions.pick(&wanted)
         // A shadow has no edges to see, and what's drawn straight to the screen is an interface.
         if gpu.wireframe && self.to_image {
-            let lines = self.lines else {
-                let made = Recipe { lines: true, ..self.recipe(gpu, Version::general_one()) }.made<A>().pipeline
-                self.lines = made
+            let there = if gpu.hides_lines { self.hiding } else { self.lines }
+            let picked = there else {
+                let shown = if gpu.hides_lines { Shown::Hiding } else { Shown::Edges }
+                let made = Recipe { shown, ..self.recipe(gpu, Version::general_one()) }.made<A>().pipeline
+                if gpu.hides_lines { self.hiding = made } else { self.lines = made }
                 made
             }
-            self.pipeline = lines
+            self.pipeline = picked
         }
     }
 
@@ -1379,7 +1393,7 @@ impl<A, U, K> Material<A, U, K> {
             slope_bias: self.slope_bias
             samples: self.samples
             culled: self.culled
-            lines: false
+            shown: Shown::Whole
         }
     }
 }
@@ -1408,7 +1422,9 @@ impl Recipe {
                 WGPUColorTargetState {
                     format: to.format
                     blend: if i == 0 { blended } else { null() }
-                    write_mask: if to.written { WGPUColorWriteMask::All } else { WGPUColorWriteMask::None }
+                    write_mask: if to.written && self.shown != Shown::Hiding { WGPUColorWriteMask::All } else {
+                        WGPUColorWriteMask::None
+                    }
                     ..WGPUColorTargetState::INIT
                 }
             )
@@ -1422,12 +1438,16 @@ impl Recipe {
             targets: targets.as_ptr() as *
             ..WGPUFragmentState::INIT
         }
+        // Edges are as deep as what they're the edges of, which has to be behind them.
+        let behind = if self.shown != Shown::Hiding { 0 } else if self.depth_compare == WGPUCompareFunction::Greater {
+            -1
+        } else { 1 }
         let depth = WGPUDepthStencilState {
             format: WGPUTextureFormat::Depth32Float
             depth_write_enabled: if self.writes_depth { WGPUOptionalBool::True } else { WGPUOptionalBool::False }
             depth_compare: self.depth_compare
-            depth_bias: self.bias
-            depth_bias_slope_scale: self.slope_bias
+            depth_bias: self.bias + behind * HIDING_BIAS
+            depth_bias_slope_scale: self.slope_bias + behind as f32
             ..WGPUDepthStencilState::INIT
         }
         let fragment_state: * = if self.depth_only { null() } else { &fragment as * }
@@ -1453,7 +1473,7 @@ impl Recipe {
                 ..WGPUVertexState::INIT
             }
             primitive: WGPUPrimitiveState {
-                next_in_chain: if self.lines { &edges as * } else { null() }
+                next_in_chain: if self.shown == Shown::Edges { &edges as * } else { null() }
                 cull_mode: if self.culled { WGPUCullMode::Back } else { WGPUCullMode::None }
                 ..TRIANGLES
             }
