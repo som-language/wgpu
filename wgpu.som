@@ -205,7 +205,7 @@ pub struct Gpu {
     mod drawing: bool
     /// The textures loaded, each `gpu::Texture`'s `id` one past its index.
     mod views: [WGPUTextureViewImpl; MAX_LOADED]
-    textures: [WGPUTextureImpl; MAX_LOADED]
+    mod textures: [WGPUTextureImpl; MAX_LOADED]
     /// For the entries of `views` that are a layer of a depth map, drawn to: the frame, plus one, it
     /// was last drawn in, or 0 if it hasn't been or is to be cleared again.
     mod layer_stamp: [u64; MAX_LOADED]

@@ -1,0 +1,304 @@
+//! Apple's own upscaler, MetalFX, on a Mac: a small picture made a big one from it and those before it, on the GPU's own Metal queue, between what `Gpu` sends.
+//! It's looked for when the program runs, so one built with this runs where there's none.
+//!
+//! ```
+//! let mut upscaler = MetalFx::new()
+//! if upscaler.there(gpu) {
+//!     upscaler.upscale(gpu, Upscaling { color, depth, motion, exposure, jitter, reset: false }, &mut big)
+//! }
+//! ```
+use som::gpu
+use som::mem
+
+/// What a picture is upscaled from, all but `exposure` of its size.
+@Copy
+pub struct Upscaling {
+    /// In linear light, not exposed.
+    pub color: gpu::Texture<Vec4, gpu::Half>
+    pub depth: gpu::DepthMap
+    /// Where each pixel was the frame before, less where it is, as a share of the picture, right and down, in `xy`. Without the jitter.
+    pub motion: gpu::Texture<Vec4, gpu::Half>
+    /// One pixel, whose `x` `color` is to be multiplied by.
+    pub exposure: gpu::Texture<Vec4, gpu::Half>
+    /// How little each pixel is to go by the frames before, from 0 to 1 in `x`: 1 where something's drawn that `motion` doesn't know of, such as smoke. None if nothing is.
+    pub reactive: gpu::Texture<Vec4, gpu::Half>?
+    /// Where in each pixel this frame looks, from its middle, in pixels right and down.
+    pub jitter: Vec2
+    /// Whether the frames before are nothing to go by.
+    pub reset: bool
+}
+
+@if MACOS {
+    extern {
+        fn dlopen(path: cstr, mode: i32) -> *
+        fn dlsym(library: *, name: cstr) -> *
+        fn wgpuDeviceGetNativeMetalDevice(device: WGPUDeviceImpl) -> *
+        fn wgpuQueueGetNativeMetalCommandQueue(queue: WGPUQueueImpl) -> *
+        fn wgpuTextureGetNativeMetalTexture(texture: WGPUTextureImpl) -> *
+    }
+
+    /// Metal's `MTLPixelFormatRGBA16Float` and `MTLPixelFormatDepth32Float`, and `MTLCommandBufferStatusCompleted`.
+    @const RGBA16: u64 = 115
+    @const DEPTH32: u64 = 252
+    @const COMPLETED: u64 = 4
+
+    /// `objc_msgSend` as each kind of method it's asked for here, which is how it has to be called.
+    type Named = fn(cstr) -> *
+    type Pool = fn() -> *
+    type Drain = fn(*)
+    type Get = fn(*, *) -> *
+    type GetWith = fn(*, *, *) -> *
+    type Whether = fn(*, *, *) -> bool
+    type GetWhole = fn(*, *) -> u64
+    type GetSeconds = fn(*, *) -> f64
+    type SetTo = fn(*, *, *)
+    type SetWhole = fn(*, *, u64)
+    type SetReal = fn(*, *, f32)
+    type SetFlag = fn(*, *, bool)
+
+    /// Objective-C's runtime, as much of it as is used.
+    struct ObjC { class: Named, selector: Named, send: *, push: Pool, pop: Drain }
+
+    /// The function `name` of `library`, which has to be a `F`.
+    fn function<F: Copy>(library: *, name: string) -> F {
+        let found = dlsym(library, name.c_str)
+        *(&found as *F).at(0)
+    }
+
+    impl ObjC {
+        fn new() -> ObjC? {
+            let library = dlopen("/usr/lib/libobjc.A.dylib".c_str, 1)
+            let there = dlopen("/System/Library/Frameworks/MetalFX.framework/MetalFX".c_str, 1)
+            return none if library == mem::null() || there == mem::null()
+            ObjC {
+                class: function<Named>(library, "objc_getClass")
+                selector: function<Named>(library, "sel_registerName")
+                send: dlsym(library, "objc_msgSend".c_str)
+                push: function<Pool>(library, "objc_autoreleasePoolPush")
+                pop: function<Drain>(library, "objc_autoreleasePoolPop")
+            }
+        }
+
+        fn sends<F: Copy>(&self) -> F = *(&self.send as *F).at(0)
+        fn named(&self, name: string) -> *{
+            let selector = self.selector
+            selector(name.c_str)
+        }
+
+        fn get(&self, of: *, name: string) -> *{
+            let send = self.sends<Get>()
+            send(of, self.named(name))
+        }
+        fn get_with(&self, of: *, name: string, with: *) -> *{
+            let send = self.sends<GetWith>()
+            send(of, self.named(name), with)
+        }
+        fn whole(&self, of: *, name: string) -> u64 {
+            let send = self.sends<GetWhole>()
+            send(of, self.named(name))
+        }
+        fn seconds(&self, of: *, name: string) -> f64 {
+            let send = self.sends<GetSeconds>()
+            send(of, self.named(name))
+        }
+        fn set(&self, of: *, name: string, to: *) {
+            let send = self.sends<SetTo>()
+            send(of, self.named(name), to)
+        }
+        fn set_whole(&self, of: *, name: string, to: u64) {
+            let send = self.sends<SetWhole>()
+            send(of, self.named(name), to)
+        }
+        fn set_real(&self, of: *, name: string, to: f32) {
+            let send = self.sends<SetReal>()
+            send(of, self.named(name), to)
+        }
+        fn set_flag(&self, of: *, name: string, to: bool) {
+            let send = self.sends<SetFlag>()
+            send(of, self.named(name), to)
+        }
+        fn release(&self, what: *) {
+            if what != mem::null() { self.get(what, "release") }
+        }
+    }
+
+    /// The runtime, if this GPU's Metal has MetalFX.
+    fn found(gpu: &Gpu) -> ObjC? {
+        let objc = ObjC::new() else { return none }
+        let device = wgpuDeviceGetNativeMetalDevice(gpu.device)
+        let class = objc.class
+        let described = class("MTLFXTemporalScalerDescriptor".c_str)
+        let queue = wgpuQueueGetNativeMetalCommandQueue(gpu.queue)
+        return none if device == mem::null() || described == mem::null() || queue == mem::null()
+        let asks = objc.sends<Whether>()
+        if asks(described, objc.named("supportsDevice:"), device) { objc } else { none }
+    }
+}
+
+@if MACOS {
+    /// The upscaler, for pictures of one size at a time: made again when that changes, and forgetting the frames before.
+    pub struct MetalFx {
+        /// Whether it's been looked for.
+        looked: bool
+        objc: ObjC?
+        work: Work
+    }
+
+    struct Work {
+        scaler: *
+        from: Vec2i
+        to: Vec2i
+        /// Whether it takes `Upscaling::reactive`.
+        reacts: bool
+        /// The last commands sent, to ask how long they took once they're done.
+        sent: *
+        took: f32?
+    }
+
+    impl MetalFx {
+        pub fn new() -> MetalFx = MetalFx {
+            looked: false
+            objc: none
+            work: Work {
+                scaler: mem::null()
+                from: vec2i(0, 0)
+                to: vec2i(0, 0)
+                reacts: false
+                sent: mem::null()
+                took: none
+            }
+        }
+
+        /// Whether this GPU has it.
+        pub fn there(&mut self, gpu: &Gpu) -> bool {
+            if !self.looked {
+                self.looked = true
+                self.objc = found(gpu)
+            }
+            if self.objc { true } else { false }
+        }
+
+        /// Makes `into` of `from`: false, and `into` as it was, where it can't.
+        pub fn upscale(&mut self, gpu: &mut Gpu, from: Upscaling, into: &mut gpu::Texture<Vec4, gpu::Half>) -> bool {
+            return false if !self.there(gpu)
+            let objc = &self.objc else { return false }
+            let push = objc.push
+            let pop = objc.pop
+            let pool = push()
+            let done = self.work.encode(objc, gpu, &from, into)
+            pop(pool)
+            done
+        }
+
+        /// How long the last one it knows of took the GPU.
+        pub fn ms(&self) -> f32? = self.work.took
+    }
+
+    impl Work {
+        fn encode(
+            &mut self
+            objc: &ObjC
+            gpu: &mut Gpu
+            from: &Upscaling
+            into: &mut gpu::Texture<Vec4, gpu::Half>
+        ) -> bool {
+            let (small, big) = (vec2i(from.color.width, from.color.height), vec2i(into.width, into.height))
+            let reacts = if from.reactive { true } else { false }
+            let anew = self.scaler == mem::null() || self.from != small || self.to != big || self.reacts != reacts
+            if anew && !self.make(objc, gpu, small, big, reacts) { return false }
+            // `wgpu` would clear one it's never written, when it's first read.
+            if anew { gpu.fill(into, (_p) => vec4(0.0, 0.0, 0.0, 1.0)) }
+            let native = (id: u32) => {
+                let at = id as usize -% 1
+                if at < gpu.textures.len { wgpuTextureGetNativeMetalTexture(gpu.textures[at]) } else { mem::null() }
+            }
+            let scaler = self.scaler
+            objc.set(scaler, "setColorTexture:", native(from.color.id))
+            objc.set(scaler, "setDepthTexture:", native(from.depth.id))
+            objc.set(scaler, "setMotionTexture:", native(from.motion.id))
+            objc.set(scaler, "setExposureTexture:", native(from.exposure.id))
+            let mask = from.reactive
+            if mask { objc.set(scaler, "setReactiveMaskTexture:", native(mask.id)) }
+            objc.set(scaler, "setOutputTexture:", native(into.id))
+            objc.set_flag(scaler, "setDepthReversed:", from.depth.reversed)
+            objc.set_flag(scaler, "setReset:", from.reset || anew)
+            objc.set_real(scaler, "setMotionVectorScaleX:", small.x as f32)
+            objc.set_real(scaler, "setMotionVectorScaleY:", small.y as f32)
+            objc.set_real(scaler, "setJitterOffsetX:", from.jitter.x)
+            objc.set_real(scaler, "setJitterOffsetY:", from.jitter.y)
+            // Its commands go after those that make what it reads.
+            gpu.send()
+            let queue = wgpuQueueGetNativeMetalCommandQueue(gpu.queue)
+            let commands = objc.get(queue, "commandBuffer")
+            objc.set(scaler, "encodeToCommandBuffer:", commands)
+            objc.get(commands, "commit")
+            self.time(objc, commands)
+            true
+        }
+
+        /// The scaler for these sizes, compiled before it's used, so that it's never slow for a while.
+        fn make(&mut self, objc: &ObjC, gpu: &Gpu, small: Vec2i, big: Vec2i, reacts: bool) -> bool {
+            objc.release(self.scaler)
+            let class = objc.class
+            let described = objc.get(class("MTLFXTemporalScalerDescriptor".c_str), "new")
+            objc.set_whole(described, "setColorTextureFormat:", RGBA16)
+            objc.set_whole(described, "setMotionTextureFormat:", RGBA16)
+            objc.set_whole(described, "setOutputTextureFormat:", RGBA16)
+            objc.set_whole(described, "setDepthTextureFormat:", DEPTH32)
+            objc.set_whole(described, "setInputWidth:", small.x as u64)
+            objc.set_whole(described, "setInputHeight:", small.y as u64)
+            objc.set_whole(described, "setOutputWidth:", big.x as u64)
+            objc.set_whole(described, "setOutputHeight:", big.y as u64)
+            if reacts {
+                objc.set_flag(described, "setReactiveMaskTextureEnabled:", true)
+                objc.set_whole(described, "setReactiveMaskTextureFormat:", RGBA16)
+            }
+            objc.set_flag(described, "setRequiresSynchronousInitialization:", true)
+            self.scaler = objc.get_with(
+                described
+                "newTemporalScalerWithDevice:"
+                wgpuDeviceGetNativeMetalDevice(gpu.device)
+            )
+            objc.release(described)
+            self.from = small
+            self.to = big
+            self.reacts = reacts
+            self.scaler != mem::null()
+        }
+
+        /// Keeps `commands` to be timed, if the last that were are done.
+        fn time(&mut self, objc: &ObjC, commands: *) {
+            if self.sent != mem::null() {
+                return if objc.whole(self.sent, "status") < COMPLETED
+                self.took = (
+                    (objc.seconds(self.sent, "GPUEndTime") - objc.seconds(self.sent, "GPUStartTime")) * 1000.0
+                ) as f32
+                objc.release(self.sent)
+            }
+            self.sent = objc.get(commands, "retain")
+        }
+    }
+
+    impl Drop for MetalFx {
+        fn drop(&mut self) {
+            let objc = &self.objc else { return }
+            objc.release(self.work.scaler)
+            objc.release(self.work.sent)
+        }
+    }
+} else {
+    /// Not on this system: `there` says so.
+    pub struct MetalFx {}
+
+    impl MetalFx {
+        pub fn new() -> MetalFx = MetalFx {}
+        pub fn there(&mut self, _gpu: &Gpu) -> bool = false
+        pub fn upscale(
+            &mut self
+            _gpu: &mut Gpu
+            _from: Upscaling
+            _into: &mut gpu::Texture<Vec4, gpu::Half>
+        ) -> bool = false
+        pub fn ms(&self) -> f32? = none
+    }
+}
