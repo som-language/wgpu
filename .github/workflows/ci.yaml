@@ -13,3 +13,4 @@ jobs:
       contents: write
     with:
       brew: wgpu-native
+      gpu: true
