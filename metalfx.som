@@ -59,62 +59,55 @@ pub struct Upscaling {
     /// Objective-C's runtime, as much of it as is used.
     struct ObjC { class: Named, selector: Named, send: *, push: Pool, pop: Drain }
 
-    /// The function `name` of `library`, which has to be a `F`.
-    fn function<F: Copy>(library: *, name: string) -> F {
-        let found = dlsym(library, name.c_str)
-        *(&found as *F).at(0)
-    }
-
     impl ObjC {
         fn new() -> ObjC? {
             let library = dlopen("/usr/lib/libobjc.A.dylib".c_str, 1)
             let there = dlopen("/System/Library/Frameworks/MetalFX.framework/MetalFX".c_str, 1)
             return none if library == mem::null() || there == mem::null()
             ObjC {
-                class: function<Named>(library, "objc_getClass")
-                selector: function<Named>(library, "sel_registerName")
+                class: dlsym(library, "objc_getClass".c_str) as Named
+                selector: dlsym(library, "sel_registerName".c_str) as Named
                 send: dlsym(library, "objc_msgSend".c_str)
-                push: function<Pool>(library, "objc_autoreleasePoolPush")
-                pop: function<Drain>(library, "objc_autoreleasePoolPop")
+                push: dlsym(library, "objc_autoreleasePoolPush".c_str) as Pool
+                pop: dlsym(library, "objc_autoreleasePoolPop".c_str) as Drain
             }
         }
 
-        fn sends<F: Copy>(&self) -> F = *(&self.send as *F).at(0)
         fn named(&self, name: string) -> *{
             let selector = self.selector
             selector(name.c_str)
         }
 
         fn get(&self, of: *, name: string) -> *{
-            let send = self.sends<Get>()
+            let send = self.send as Get
             send(of, self.named(name))
         }
         fn get_with(&self, of: *, name: string, with: *) -> *{
-            let send = self.sends<GetWith>()
+            let send = self.send as GetWith
             send(of, self.named(name), with)
         }
         fn whole(&self, of: *, name: string) -> u64 {
-            let send = self.sends<GetWhole>()
+            let send = self.send as GetWhole
             send(of, self.named(name))
         }
         fn seconds(&self, of: *, name: string) -> f64 {
-            let send = self.sends<GetSeconds>()
+            let send = self.send as GetSeconds
             send(of, self.named(name))
         }
         fn set(&self, of: *, name: string, to: *) {
-            let send = self.sends<SetTo>()
+            let send = self.send as SetTo
             send(of, self.named(name), to)
         }
         fn set_whole(&self, of: *, name: string, to: u64) {
-            let send = self.sends<SetWhole>()
+            let send = self.send as SetWhole
             send(of, self.named(name), to)
         }
         fn set_real(&self, of: *, name: string, to: f32) {
-            let send = self.sends<SetReal>()
+            let send = self.send as SetReal
             send(of, self.named(name), to)
         }
         fn set_flag(&self, of: *, name: string, to: bool) {
-            let send = self.sends<SetFlag>()
+            let send = self.send as SetFlag
             send(of, self.named(name), to)
         }
         fn release(&self, what: *) {
@@ -130,7 +123,7 @@ pub struct Upscaling {
         let described = class("MTLFXTemporalScalerDescriptor".c_str)
         let queue = wgpuQueueGetNativeMetalCommandQueue(gpu.queue)
         return none if device == mem::null() || described == mem::null() || queue == mem::null()
-        let asks = objc.sends<Whether>()
+        let asks = objc.send as Whether
         if asks(described, objc.named("supportsDevice:"), device) { objc } else { none }
     }
 }
@@ -301,4 +294,41 @@ pub struct Upscaling {
         ) -> bool = false
         pub fn ms(&self) -> f32? = none
     }
+}
+
+/// A picture of one colour is that colour, only bigger: Metal's own functions are called as what they are.
+@test
+fn a_plain_picture_is_upscaled_to_itself() {
+    let mut gpu = Gpu::headless()
+    let mut upscaler = MetalFx::new()
+    // Nor has anything that isn't a Mac.
+    return if !upscaler.there(&gpu)
+    let mut color: gpu::Texture<Vec4, gpu::Half> = gpu.blank(64, 64)
+    let mut motion: gpu::Texture<Vec4, gpu::Half> = gpu.blank(64, 64)
+    let mut exposure: gpu::Texture<Vec4, gpu::Half> = gpu.blank(1, 1)
+    let mut into: gpu::Texture<Vec4, gpu::Half> = gpu.blank(128, 128)
+    let depth = gpu.reversed_depth_map(64, 64, 1)
+    gpu.clear_depth_map(&depth, 0)
+    gpu.fill(&mut color, (_p) => vec4(0.25, 0.5, 0.75, 1.0))
+    gpu.fill(&mut motion, (_p) => vec4(0.0, 0.0, 0.0, 0.0))
+    gpu.fill(&mut exposure, (_p) => vec4(1.0, 0.0, 0.0, 0.0))
+    for frame in 0..3 {
+        let from = Upscaling {
+            color
+            depth
+            motion
+            exposure
+            reactive: none
+            jitter: vec2(0.0, 0.0)
+            reset: frame == 0
+        }
+        assert(upscaler.upscale(&mut gpu, from, &mut into), "frame {frame} wasn't made")
+    }
+    let mut middle: gpu::Buffer<Vec4> = gpu.buffer(1)
+    let made = into
+    gpu.fill(&mut middle, _i => made.sample_lod(vec2(0.5, 0.5), 0.0))
+    let mut found = [vec4(0.0, 0.0, 0.0, 0.0)]
+    gpu.read(&middle, &mut found)
+    let off = (found[0] - vec4(0.25, 0.5, 0.75, 1.0)).length
+    assert(off < 0.02, "{found[0]}")
 }
