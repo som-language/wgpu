@@ -1,1 +1,1 @@
-Package { name: "wgpu", uses: [local("../image")] }
+Package { name: "wgpu", uses: [git("github.com/som-language/image", "main")] }

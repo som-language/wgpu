@@ -573,7 +573,7 @@ impl Gpu {
 
     /// The picture in the file at `path` as a texture to sample, its first row the top, kept as
     /// `S` says: `let stone: gpu::Texture<Color, gpu::Bc1> = gpu.load("stone.png")?`. None if
-    /// the file isn't there or isn't a picture `packages/image` reads (PNG, JPEG, …). With its
+    /// the file isn't there or isn't a picture `image` reads (PNG, JPEG, …). With its
     /// mipmap levels, for `sample_smooth`. Its bytes are the file's: colours as the screen shows
     /// them (sRGB), `to_linear` to light with them. Compressed (`Bc1` …) where the GPU can and the
     /// picture is a multiple of 4 across and down, else kept as bytes, read the same.

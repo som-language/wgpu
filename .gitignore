@@ -1,0 +1,2 @@
+# What building makes: executables, C libraries, imported headers
+.build/

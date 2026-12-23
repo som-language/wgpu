@@ -41,13 +41,13 @@ use image
 
 //! A GPU to draw and work things out on: wgpu (wgpu-native), imported from its header (`brew install
 //! wgpu-native`, or for ray queries `somfic/tap/wgpu-native-ray-tracing` in place of it; the flake builds
-//! the same fork). It draws to a `gpu::Window`, which a window library makes (`packages/sdl`), or to nothing
+//! the same fork). It draws to a `gpu::Window`, which a window library makes (`sdl`), or to nothing
 //! (`Gpu::headless`), and needs no window library itself. Built for the web, the browser's WebGPU draws to
 //! a canvas on the page, where a browser that has WebGPU and can pause WebAssembly (JSPI) runs it. Shaders
 //! and kernels are som closures, compiled to WGSL while compiling (`gpu::fragment`, `gpu::vertex`, `gpu::compute`) and loaded
 //! the first time they run.
 //!
-//! Pictures come out as PNG files (`packages/image` writes them): `gpu.screenshot("frame.png")`
+//! Pictures come out as PNG files (`image` writes them): `gpu.screenshot("frame.png")`
 //! saves the frame being drawn, as it's shown, and `image.save_png(&mut gpu, "image.png")`
 //! an `Image` of colours; `gpu.load("wall.png")` goes the other way, to a texture with
 //! its mipmap levels.
