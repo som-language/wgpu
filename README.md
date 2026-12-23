@@ -5,7 +5,7 @@ A GPU to draw and work things out on, with wgpu: shaders and kernels are som clo
 A package for [som](https://github.com/Somfic/som). Name it in your `@package.som`:
 
 ```som
-Package { name: "game", uses: [git("github.com/som-language/wgpu", "main")] }
+Package { name: "game", uses: [package("wgpu", "0.2")] }
 ```
 
 Then `use wgpu`. The doc at the top of `wgpu.som` has an example.
