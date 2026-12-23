@@ -1,0 +1,311 @@
+version 0.2.0
+source accelerated.som bc9acfed23818fbd
+source buffer.som a9c989fecb6eaf08
+source kernel.som f6d8e447fd5b8308
+source material.som 7d5bc9e33586a289
+source memory.som 729a248ea32edab4
+source mesh.som d2a5e6ee99e0cf96
+source packing.som bb8619532159e3f4
+source painter.som 4b6fc0571f2d502a
+source png.som 57f7944ab71ee189
+source profile.som 1a2de342998d7166
+source set.som c6d6a7cbb54d6f11
+source shader.som b7b0f85768941e00
+source targets.som f1621e1fb75f17e5
+source texture.som 79c98bc1439b891b
+source timing.som d117ee87b1784e44
+source variants.som 3705c91a8f20d011
+source wgpu.som a3ddd35b1d31ac62
+impl Gpu {
+    fn upload(&mut self, scene: &Scene) -> Traced
+    fn write(&mut self, traced: &mut Traced, scene: &Scene)
+}
+trait Room {
+    fn room(gpu: &mut Gpu, len: usize) -> Self
+}
+impl<T> Room for gpu::Buffer<T>
+impl<T> Room for gpu::Atomic<T>
+attribute Room
+trait Clear {
+    pub fn clear(&mut self, gpu: &mut Gpu)
+}
+any Clear
+impl<T> Clear for gpu::Buffer<T>
+impl<T> Clear for gpu::Atomic<T>
+attribute Clear
+impl Gpu {
+    fn synced<T: Copy, N: usize>(&mut self, items: [T; N]) -> Synced<T, N>
+    fn buffer<T>(&mut self, len: usize) -> Buffer<T>
+    fn atomics<T>(&mut self, len: usize) -> Atomic<T>
+    fn clear<T: Clear>(&mut self, what: &mut T)
+    fn room<T: Room>(&mut self, len: usize) -> T
+    fn image<T>(&mut self, width: usize, height: usize) -> Image<T>
+    fn fit<T>(&mut self, image: &mut Image<T>) -> bool
+    fn fit_points<T>(&mut self, image: &mut Image<T>) -> bool
+    fn step<T>(&mut self, history: &mut History<Image<T>>, frame: u32) -> Step<Image<T>>
+    fn step<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, history: &mut History<Texture<T, S>>, frame: u32) -> Step<Texture<T, S>>
+    fn step<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, history: &mut History<Texture<T, S>>, frame: u32, width: i32, height: i32) -> Step<Texture<T, S>>
+    fn resize<T>(&mut self, image: &mut Image<T>, width: usize, height: usize)
+    fn resize<T>(&mut self, atomics: &mut Atomic<T>, len: usize)
+    fn upload<T>(&mut self, items: &[T]) -> Buffer<T>
+    fn write<T>(&mut self, image: &mut Image<T>, items: &[T])
+    fn read<T>(&mut self, image: &Image<T>, into: &mut [T])
+    fn write<T>(&mut self, buffer: &mut Buffer<T>, items: &[T])
+    fn read<T>(&mut self, buffer: &Buffer<T>, into: &mut [T])
+    fn read_later<T>(&mut self, buffer: &Buffer<T>) -> Reading<T>
+    fn read_later<T>(&mut self, image: &Image<T>) -> Reading<T>
+    fn take<T>(&mut self, reading: Reading<T>, into: &mut [T]) -> Reading<T>?
+}
+impl Gpu {
+    fn fill<T, F: fn(usize) -> T>(&mut self, items: &mut Buffer<T>, kernel: F) @contract kernel(i) => i < items.len
+    fn fill<T, F: fn(Vec2i) -> T>(&mut self, image: &mut Image<T>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(&mut self, texture: &mut Texture<T, S>, kernel: F)
+    fn fill_both<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, F: fn(Vec2i) -> (T, U)>(&mut self, first: &mut Texture<T, S>, second: &mut Texture<U, R>, kernel: F)
+    fn fill_three<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, V: gpu::Texel, Q: gpu::Holds<V> + gpu::Writable<V>, F: fn(Vec2i) -> (T, U, V)>(&mut self, first: &mut Texture<T, S>, second: &mut Texture<U, R>, third: &mut Texture<V, Q>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(&mut self, volume: &mut Volume<T, S>, kernel: F)
+    fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(&mut self, texture: &mut Texture<T, S>, kernel: F)
+    fn update<T, F: fn(usize, T) -> T>(&mut self, items: &mut Buffer<T>, kernel: F) @contract kernel(i, item) => i < items.len
+    fn update<T, F: fn(Vec2i, T) -> T>(&mut self, image: &mut Image<T>, kernel: F)
+    fn each<F: fn(usize)>(&mut self, count: usize, kernel: F) @contract kernel(i) => i < count
+}
+struct DepthOnly
+enum DepthTest { Nearer, Equal, Off }
+impl Copy for DepthTest
+impl Eq for DepthTest
+trait Destination<K> {
+    pub fn place(self) -> Place
+}
+enum Place { Screen, Clip(Clip), Texture(u32), Layer(Layered), Face(Layered), Depths(DepthLayer), Image(gpu::Image<u32>, Items), ImageDepths(gpu::Image<u32>, Items), Targets(Set) }
+struct Screen
+const SCREEN: Screen = Screen {}
+struct Clip { first: u32, count: u32, x: u32, y: u32, width: u32, height: u32 }
+impl Copy for Clip
+struct Layer<T: gpu::Texel, S: gpu::Holds<T>> { array: gpu::TextureArray<T, S>, layer: i32, level: i32 }
+impl Copy for Layer<T, S>
+struct Face<T: gpu::Texel, S: gpu::Holds<T>> { cube: gpu::Cube<T, S>, face: i32, level: i32 }
+impl Copy for Face<T, S>
+struct Layered { id: u32, width: i32, height: i32, layers: i32, levels: i32, layer: i32, level: i32, format: WGPUTextureFormat }
+impl Copy for Layered
+struct DepthLayer { map: gpu::DepthMap, layer: i32 }
+impl Copy for DepthLayer
+struct ImageDepths<T> { image: gpu::Image<T> }
+impl Copy for ImageDepths<T>
+impl<A: Alpha> Destination<Color<A>> for Screen
+impl<A: Alpha> Destination<Color<A>> for Clip
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for &mut gpu::Texture<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for &mut gpu::Texture<Color<Translucent, C>, S>
+impl<A: Alpha, S: gpu::Holds<Vec4> + gpu::Drawable> Destination<Color<A, Linear>> for &mut gpu::Texture<Vec4, S>
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Layer<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Layer<Color<Translucent, C>, S>
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Face<T, S>
+impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Face<Color<Translucent, C>, S>
+impl Destination<DepthOnly> for DepthLayer
+impl<T> Destination<T> for &mut gpu::Image<T>
+impl<T> Destination<DepthOnly> for ImageDepths<T>
+struct Items { .. }
+struct Material<A, U, K> { .. }
+impl<A, P> Material<A, (), P> {
+    fn plain<S, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P>(vertex: V, fragment: F) -> Material<A, (), P>
+}
+impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shaders<V, F>, P> {
+    fn closures() -> Material<A, Shaders<V, F>, P>
+}
+impl<A, U, P> Material<A, U, P> {
+    fn new<S, V: fn(A, &U) -> gpu::Vertex<S>, F: fn(S, &U) -> P>(vertex: V, fragment: F) -> Material<A, U, P>
+}
+impl<A, U, P: gpu::Pixel> Material<A, U, P> {
+    fn blend(self, blend: Blend) -> Material<A, U, P>
+}
+impl<A, U, P> Material<A, U, P> {
+    fn cull_back(self) -> Material<A, U, P>
+}
+impl<A, U> Material<A, U, DepthOnly> {
+    fn depth<S, V: fn(A, &U) -> gpu::Vertex<S>>(vertex: V) -> Material<A, U, DepthOnly>
+    fn bias(self, constant: i32, slope: f32) -> Material<A, U, DepthOnly>
+}
+impl<A, U, K> Material<A, U, K> {
+    fn depth_test(self, test: DepthTest) -> Material<A, U, K>
+    fn draw<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U)
+    fn draw_instanced<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U, instances: u32)
+    fn draw_counted<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U, count: &Atomic<u32>)
+    fn build(&mut self, gpu: &mut Gpu, all: &[U])
+}
+const MEMORY_TEXTURES: u32 = 0
+const MEMORY_DEPTH: u32 = 1
+const MEMORY_TARGETS: u32 = 2
+const MEMORY_IMAGES: u32 = 3
+const MEMORY_BUFFERS: u32 = 4
+const MEMORY_RAY: u32 = 5
+const MEMORY_MESHES: u32 = 6
+fn memory_kind_name(kind: u32) -> string
+struct Held { owner: string, kind: u32, bytes: u64 }
+impl Gpu {
+    fn set_owner(&mut self, name: string)
+    fn free_buffer(&mut self, id: u32)
+    fn free_scene(&mut self, traced: &Traced)
+    fn release_owner(&mut self, name: &string)
+    fn memory(&self) -> List<Held>
+}
+trait Attribute {
+    pub fn format(&self) -> WGPUVertexFormat
+    fn bytes(&self) -> u64
+}
+any Attribute
+impl Attribute for f32
+impl Attribute for i32
+impl Attribute for u32
+impl Attribute for Color
+impl Attribute for Color<Translucent>
+impl Attribute for Vector<2, f32>
+impl Attribute for Vector<3, f32>
+impl Attribute for Vector<4, f32>
+struct Mesh<T> { .. }
+impl<T> Drop for Mesh<T>
+impl Gpu {
+    fn mesh<T>(&mut self, vertices: &[T], indices: &[u32]) -> Mesh<T>
+    fn rewrite_mesh<T>(&mut self, mesh: &mut Mesh<T>, vertices: &[T])
+    fn mesh_raw<T>(&mut self, vertices: *, vertex_count: usize, indices: *, index_count: usize) -> Mesh<T>
+    fn moving_mesh<T>(&mut self, vertices: &[T], indices: &[u32]) -> (Mesh<T>, Buffer<T>)
+}
+struct Painter { .. }
+impl Painter {
+    fn new(gpu: &mut Gpu) -> Painter
+    fn rect(&mut self, gpu: &mut Gpu, x: f32, y: f32, width: f32, height: f32, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn circle(&mut self, gpu: &mut Gpu, x: f32, y: f32, radius: f32, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn text(&mut self, gpu: &mut Gpu, x: f32, y: f32, size: f32, text: string, colour: Color<Alpha::Translucent, ColorSpace::Screen>)
+    fn text_width(&self, text: string, size: f32) -> f32
+}
+trait SavePng {
+    pub fn save_png(&self, gpu: &mut Gpu, path: string) -> !()
+}
+any SavePng
+impl<T: image::Rgba8> SavePng for gpu::Image<T>
+const MOST_PARTS: usize = MOST_TARGETS + 1
+struct Part { id: u32, format: WGPUTextureFormat, components: usize, kind: u32, depth: bool, reversed: bool }
+impl Copy for Part
+struct Set { .. }
+trait Target {
+    pub fn made(gpu: &mut Gpu, width: i32, height: i32) -> Self
+    pub fn fitted(&mut self, gpu: &mut Gpu, width: i32, height: i32) -> bool
+    pub fn part(&self) -> Part
+}
+impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Target for gpu::Texture<T, S>
+impl Target for gpu::DepthMap
+trait Targets {
+    pub fn made(gpu: &mut Gpu, width: i32, height: i32) -> Self
+    pub fn fitted(&mut self, gpu: &mut Gpu, width: i32, height: i32) -> bool
+    pub fn parts(&self) -> Array<Part, 9>
+}
+attribute Targets
+impl<K, T: Targets> Destination<K> for &mut T
+impl Gpu {
+    fn targets<T: Targets>(&mut self, width: i32, height: i32) -> T
+    fn resize_targets<T: Targets>(&mut self, set: &mut T, width: i32, height: i32) -> bool
+    fn fit_targets<T: Targets>(&mut self, set: &mut T) -> bool
+    fn fit_points_targets<T: Targets>(&mut self, set: &mut T) -> bool
+}
+impl Gpu {
+    fn draw_ms<T: Targets>(&mut self, set: &T) -> f32
+}
+impl Gpu {
+    fn fullscreen<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, shader: U)
+    fn fitted<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, width: f32, height: f32, shader: U)
+}
+enum Blend { Written, Added, Over }
+impl Copy for Blend
+impl Eq for Blend
+struct Shader<U> { .. }
+impl<A: Alpha, U: fn(gpu::Fragment) -> Color<A>> Shader<U> {
+    fn empty() -> Shader<U>
+}
+impl<U> Shader<U> {
+    fn fragment<A: Alpha, F: fn(gpu::Fragment, &U) -> Color<A>>(entry: F) -> Shader<U>
+    fn fullscreen(&mut self, gpu: &mut Gpu, uniforms: U)
+    fn draw(&mut self, gpu: &mut Gpu, x: f32, y: f32, width: f32, height: f32, uniforms: U)
+    fn ms(&mut self, gpu: &mut Gpu) -> f32
+    fn build(&mut self, gpu: &mut Gpu, all: &[U])
+}
+impl Gpu {
+    fn blank<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> Texture<T, S>
+    fn blank_multisampled<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> Texture<T, S>
+    fn resize<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>, width: i32, height: i32)
+    fn fit<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>) -> bool
+    fn fit_points<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut Texture<T, S>) -> bool
+    fn clear<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &Texture<T, S>)
+    fn swap<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, a: &Texture<T, S>, b: &Texture<T, S>)
+}
+impl Gpu {
+    fn clear<T>(&mut self, image: &Image<T>)
+    fn pack<T>(&mut self, image: &Image<T>)
+    fn draw_ms<T>(&mut self, image: &Image<T>) -> f32
+    fn pack_ms<T>(&mut self, image: &Image<T>) -> f32
+}
+impl Gpu {
+    fn load_texture(&mut self, width: i32, height: i32, pixels: *) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn depth_map(&mut self, width: i32, height: i32, layers: i32) -> DepthMap
+    fn reversed_depth_map(&mut self, width: i32, height: i32, layers: i32) -> DepthMap
+    fn resize_depth_map(&mut self, map: &mut DepthMap, width: i32, height: i32)
+    fn texture_array<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32, layers: i32, levels: i32) -> TextureArray<T, S>
+    fn volume<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> Volume<T, S>
+    fn cube<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, size: i32, levels: i32) -> Cube<T, S>
+    fn update_layer(&mut self, array: &TextureArray<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, layer: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>])
+    fn load_layer<T: gpu::Texel>(&mut self, array: &TextureArray<T, Byte>, layer: i32, picture: &Image)
+    fn update_face(&mut self, cube: &Cube<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, face: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>])
+    fn clear_layer<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, array: &TextureArray<T, S>, layer: i32, level: i32)
+    fn clear_face<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, cube: &Cube<T, S>, face: i32, level: i32)
+    fn clear_depth_map(&mut self, map: &DepthMap, layer: i32)
+    fn update_texture(&mut self, texture: Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>, x: i32, y: i32, width: i32, height: i32, pixels: *, stride: i32)
+    fn texture(&mut self, width: i32, height: i32, pixels: &[Color<Alpha::Translucent, ColorSpace::Screen>]) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn load<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, path: string) -> Texture<T, S>?
+    fn load_as<T: gpu::Texel>(&mut self, path: string, stored: Stored) -> Texture<T, Chosen>?
+    fn texture_of<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, picture: &Image) -> Texture<T, S>
+    fn texture_of_as<T: gpu::Texel>(&mut self, picture: &Image, stored: Stored) -> Texture<T, Chosen>
+    fn texture<F: fn(i32, i32) -> Color<Translucent>>(&mut self, width: i32, height: i32, pixel: F) -> Texture<Color<Alpha::Translucent, ColorSpace::Screen>, Byte>
+    fn load_grid(&mut self, grid: &mut Grid)
+}
+impl Gpu {
+    fn is_timing_whole(&self) -> bool
+}
+struct Span { .. }
+impl Span {
+    fn new() -> Span
+    fn outer() -> Span
+    fn begin(&mut self, gpu: &mut Gpu)
+    fn end(&mut self, gpu: &mut Gpu)
+    fn fill<T, F: fn(usize) -> T>(&mut self, gpu: &mut Gpu, items: &mut Buffer<T>, kernel: F) @contract kernel(i) => i < items.len
+    fn fill<T, F: fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, image: &mut Image<T>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, texture: &mut Texture<T, S>, kernel: F)
+    fn fill_both<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, F: fn(Vec2i) -> (T, U)>(&mut self, gpu: &mut Gpu, first: &mut Texture<T, S>, second: &mut Texture<U, R>, kernel: F)
+    fn fill_three<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, U: gpu::Texel, R: gpu::Holds<U> + gpu::Writable<U>, V: gpu::Texel, Q: gpu::Holds<V> + gpu::Writable<V>, F: fn(Vec2i) -> (T, U, V)>(&mut self, gpu: &mut Gpu, first: &mut Texture<T, S>, second: &mut Texture<U, R>, third: &mut Texture<V, Q>, kernel: F)
+    fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(&mut self, gpu: &mut Gpu, volume: &mut Volume<T, S>, kernel: F)
+    fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, texture: &mut Texture<T, S>, kernel: F)
+    fn update<T, F: fn(usize, T) -> T>(&mut self, gpu: &mut Gpu, items: &mut Buffer<T>, kernel: F) @contract kernel(i, item) => i < items.len
+    fn update<T, F: fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, image: &mut Image<T>, kernel: F)
+    fn each<F: fn(usize)>(&mut self, gpu: &mut Gpu, count: usize, kernel: F) @contract kernel(i) => i < count
+    fn ms(&mut self, gpu: &mut Gpu) -> f32
+}
+struct Gpu { width: i32, height: i32, scale: f32, render_scale: f32, ray_queries: bool, kind: GpuKind, name: string, compressed: bool, .. }
+enum GpuKind { Discrete = 0, Integrated = 1, Software = 2, Unknown = 3 }
+impl Eq for GpuKind
+impl Copy for GpuKind
+impl Gpu {
+    fn open<W: gpu::Window>(window: &W) -> Gpu
+    fn headless() -> Gpu
+    fn wireframe(&self) -> bool
+    fn show_wireframe(&mut self, shown: bool)
+    fn hide_lines(&mut self, hiding: bool)
+    fn see_through(&mut self)
+    fn frame<W: gpu::Window>(&mut self, window: &W)
+    fn present(&mut self)
+    fn draw_hidden(&mut self)
+    fn screenshot(&mut self, path: string)
+    fn say(&self, text: string)
+    prop shown: bool
+    fn draw_in(&mut self, x: i32, y: i32, width: i32, height: i32)
+    fn draw_in_window(&mut self)
+    fn area(&self) -> (i32, i32, i32, i32)
+    fn begin_group(&mut self, name: string)
+    fn end_group(&mut self)
+    fn send(&mut self)
+}
+impl Drop for Gpu
