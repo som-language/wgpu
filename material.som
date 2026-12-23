@@ -1326,6 +1326,7 @@ impl<A, U, K> Material<A, U, K> {
 
     /// Has it drawn with the version of it for the uniforms in `packing`, or until that's made, the general one.
     fn pick(&mut self, gpu: &mut Gpu, packing: &Packing) {
+        self.swap_in(gpu, packing)
         let wanted = self.versions.picking.version(packing)
         let wgsl = if self.depth_only { self.vertex } else { self.fragment }
         for version in self.versions.to_begin(&wanted, gpu.frames, wgsl).as_slice() { self.begin(gpu, &version) }
@@ -1341,6 +1342,23 @@ impl<A, U, K> Material<A, U, K> {
             }
             self.pipeline = picked
         }
+    }
+
+    /// Has it made again from the sources swapped in for its shaders since it was last drawn, if any were: `som run --hot` (`gpu::current`).
+    fn swap_in(&mut self, gpu: &mut Gpu, packing: &Packing) {
+        let vertex = gpu::current(self.vertex)
+        let fragment = if self.fragment.len == 0 { self.fragment } else { gpu::current(self.fragment) }
+        let same_vertex = vertex.c_str as * == self.vertex.c_str as *
+        let same_fragment = fragment.c_str as * == self.fragment.c_str as *
+        if same_vertex && same_fragment { return }
+        self.vertex = vertex
+        self.fragment = fragment
+        self.versions = Versions::none_yet()
+        self.versions.picking = Picking::of(Share::share(&self.vertex)).with(&Picking::of(Share::share(&self.fragment)))
+        self.lines = none
+        self.hiding = none
+        let first = self.versions.picking.version(packing)
+        self.versions.start(self.recipe(gpu, first).made<A>(), gpu.frames)
     }
 
     /// Has `version` made beside the program, if it hasn't been and isn't.

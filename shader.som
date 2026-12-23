@@ -30,6 +30,7 @@ impl Gpu {
 
     /// Where the shader whose source is `wgsl` is kept, in the version of it for what `packing` holds, or until that's made, the general one: loaded the first time. With `waiting`, that very version.
     fn shader_at(&mut self, wgsl: string, packing: &Packing, waiting: bool) -> usize {
+        let wgsl = gpu::current(wgsl)
         let source = wgsl.c_str as *
         let (device, format, frame) = (self.device, self.format, self.frames)
         for kept, i in self.shaders.as_slice_mut() if kept.source == source {
