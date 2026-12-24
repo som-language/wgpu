@@ -10,6 +10,8 @@
     extern {
         /// wgpu-native's own, from `wgpu.h`: nanoseconds a timestamp's tick is.
         mod fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
+        /// With `wait`, returns once the GPU has done all it was sent, asleep until then.
+        mod fn wgpuDevicePoll(device: WGPUDeviceImpl, wait: u32, submission: *) -> u32
         // Its ray tracing, from the `wgpu.h` of a build that has it, as the flake's does:
         // weak, so the program links without it too (Homebrew's), and checks `rays_linked`.
         /// A shader module made with only the run-time checks `checks` asks for, from
@@ -127,7 +129,10 @@ mod @const OPAQUE_GEOMETRY: u64 = 1
 /// tracer's time.
 mod @const KEPT_CHECKS: u64 = 2
 /// What a storage buffer is for: kernels and shaders read it, and it's copied to and from.
-mod @const STORAGE: WGPUBufferUsage = WGPUBufferUsage::Storage | WGPUBufferUsage::CopyDst | WGPUBufferUsage::CopySrc
+mod @const STORAGE: WGPUBufferUsage = WGPUBufferUsage::Storage
+    | WGPUBufferUsage::CopyDst
+    | WGPUBufferUsage::CopySrc
+    | WGPUBufferUsage::Indirect
 /// A view of all of a texture.
 mod @const WHOLE_TEXTURE: WGPUTextureViewDescriptor = WGPUTextureViewDescriptor {
     aspect: WGPUTextureAspect::All
@@ -1020,7 +1025,7 @@ impl Gpu {
             let extent = WGPUExtent3D { width, height, depth_or_array_layers: 1 }
             wgpu_command_encoder_copy_texture_to_buffer(encoder, &from, &to, &extent)
             self.send()
-            if !mapped(self.instance, staging, size) {
+            if !mapped(self.instance, self.device, staging, size) {
                 self.say("the frame couldn't be read back")
                 wgpu_buffer_release(staging)
                 return

@@ -219,15 +219,16 @@ mod struct Bindings {
     compare: WGPUSamplerImpl
     /// How many bytes of uniforms it takes: its slice of the ring.
     mod size: u64
-    /// The bind group made last, kept while what it binds is the same: the uniform buffer
-    /// (whose values are written each time, not bound again), the sampler, and the textures
-    /// and buffers `made_for` says.
-    group: WGPUBindGroupImpl
-    /// What `group` binds: the buffer it fills, the `id` of each of its first 20 textures and buffers, how many there are,
+    /// The bind groups made last, each kept while what it binds is the same: the uniform buffer (whose values are written each
+    /// time, not bound again), the sampler, and the textures and buffers `made_for` says. More than one, as buffers that swap
+    /// places each frame come back in a few orders. `next` is where the one after goes, in place of the oldest.
+    groups: [WGPUBindGroupImpl; 8]
+    next: usize
+    /// What each of `groups` binds: the buffer it fills, the `id` of each of its first 20 textures and buffers, how many there are,
     /// `Gpu::remade` then, how many times what's behind its textures had been swapped (each only goes up, so any swap changes it),
     /// and two hashes of every id, which tell a group that binds more than 20 apart. Empty (`made` false) until it's made.
-    made_for: [u32; 27]
-    made: bool
+    made_for: [[u32; 27]; 8]
+    made: [bool; 8]
     /// With `--profile`, the counters its shader adds to, and their bind group, at group 1:
     /// cleared each time they're read back (see `Gpu::profile_send`).
     mod tallies: WGPUBufferImpl
@@ -462,9 +463,10 @@ mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
         smooth
         compare
         size
-        group: zeroed()
-        made_for: [0; 27]
-        made: false
+        groups: zeroed()
+        next: 0
+        made_for: [[0; 27]; 8]
+        made: [false; 8]
         tallies
         tallies_group
     }
@@ -472,7 +474,7 @@ mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
 
 impl Bindings {
     /// Binds a slice of the uniform ring, what `packing` binds, and `fills`, a buffer's `id`,
-    /// if it's not 0: the bind group made last, if it binds the same.
+    /// if it's not 0: a bind group made before, if one binds the same.
     mod fn group(&mut self, gpu: &mut Gpu, packing: &Packing, fills: u32) -> WGPUBindGroupImpl {
         gpu.send_changed(packing.sending.as_slice())
         // An image drawn to is packed into its buffer now, once for all the draws before.
@@ -498,16 +500,23 @@ impl Bindings {
             wanted[24] = (wanted[24] *% 16777619) ^ id
             wanted[25] = (wanted[25] *% 2654435761) +% id
         }
-        if self.made && self.made_for == wanted {
-            return self.group
+        for k in 0..8 {
+            if self.made[k] && self.made_for[k] == wanted { return self.groups[k] }
         }
-        if self.made {
-            wgpu_bind_group_release(self.group)
+        // Those made before something was remade can't be wanted again, and would keep what they bind.
+        for k in 0..8 {
+            if self.made[k] && self.made_for[k][22] != gpu.remade {
+                wgpu_bind_group_release(self.groups[k])
+                self.made[k] = false
+            }
         }
-        self.group = self.make_group(gpu, packing, fills)
-        self.made_for = wanted
-        self.made = true
-        self.group
+        let at = self.next % 8
+        self.next = (at + 1) % 8
+        if self.made[at] { wgpu_bind_group_release(self.groups[at]) }
+        self.groups[at] = self.make_group(gpu, packing, fills)
+        self.made_for[at] = wanted
+        self.made[at] = true
+        self.groups[at]
     }
 
     /// A bind group of the uniform buffer, the sampler, what `packing` binds, and `fills`.

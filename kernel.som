@@ -2,6 +2,13 @@
 
 use som::gpu
 
+/// How many times a kernel is to run, worked out on the GPU: made by `gpu.counted`, set by `gpu.count`.
+pub struct Counted {
+    /// The groups of 64 threads that takes, across, down and deep.
+    groups: gpu::Atomic<u32>
+    pub most: usize
+}
+
 impl Gpu {
     /// Fills `items`: item `i` is what `kernel` gives for `i`, worked out on the GPU. Loaded
     /// the first time, and kept, found again by its source. It can read other buffers, but not
@@ -247,6 +254,49 @@ impl Gpu {
         self.run_each(&mut untimed, count, kernel)
     }
 
+    /// Room for a count that only the GPU knows, of at most `most`: see `each_counted`.
+    pub fn counted(&mut self, most: usize) -> Counted = Counted { groups: self.atomics(3), most }
+
+    /// Makes `into` item `at` of `from` as it is after all that was asked for before, or its `most`, if that's less.
+    pub fn count(&mut self, into: &mut Counted, from: &gpu::Buffer<u32>, at: usize) {
+        let (groups, from) = (into.groups, *from)
+        let (at, most) = (at as u32, into.most.min(4294967232) as u32)
+        self.each(1, (_i) => {
+            if groups.len > 2 {
+                let threads = from.clamped(at as usize).min(most)
+                let all = threads / 64 + (if threads % 64 != 0 { 1 } else { 0 })
+                // At most 65535 across, and more in rows, as `groups_of`.
+                let across = all.min(65535)
+                groups.set(0, across)
+                groups.set(1, if across == 0 { 1 } else { (all + across - 1) / across.max(1) })
+                groups.set(2, 1)
+            }
+        })
+    }
+
+    /// Runs `kernel` for each index below `count`, which the GPU worked out itself, and starts no threads for the rest, as an
+    /// `each` over all there may be, most of which return at once, does. They're started 64 at a time, so up to 63 past the
+    /// count run too: a kernel for which those matter compares its index with the count.
+    ///
+    /// It costs the CPU more than an `each`, as wgpu checks the count before it's used. An `each` whose kernel returns at once
+    /// past the count costs the GPU next to nothing for a few hundred thousand threads: measure which is faster.
+    ///
+    /// ```
+    /// gpu.count(&mut living, &counts, 0)
+    /// gpu.each_counted(&living, (i) => { if i < counts.clamped(0) as usize { … } })
+    /// ```
+    @contract kernel(i) => i < count.most, "one of those there may be"
+    pub fn each_counted<F: fn(usize)>(&mut self, count: &Counted, kernel: F) {
+        let mut packing = Packing::new()
+        let into = &mut packing as *
+        gpu::each_uniform(&kernel, (i, name, value) => pack(into, value))
+        packing.align(4)
+        packing.word(count.most as u32)
+        let wgsl = self.kernel_source(&kernel)
+        let mut untimed = Timer::off()
+        self.dispatch(&mut untimed, wgsl, &packing, 0, count.most, count.groups.id)
+    }
+
     /// How many kernels have been loaded, each version of one counted, but for the general ones made.
     mod fn kernels_loaded(&self) -> usize {
         let mut all = 0
@@ -342,7 +392,7 @@ impl Gpu {
         }
         not_read_while_filled(&packing, id)
         let wgsl = self.kernel_source(&kernel)
-        self.dispatch(timer, wgsl, &packing, id, len)
+        self.dispatch(timer, wgsl, &packing, id, len, 0)
     }
 
     /// Runs `kernel` `count` times, given its index and `count` after its uniforms.
@@ -353,13 +403,22 @@ impl Gpu {
         packing.align(4)
         packing.word(count as u32)
         let wgsl = self.kernel_source(&kernel)
-        self.dispatch(timer, wgsl, &packing, 0, count)
+        self.dispatch(timer, wgsl, &packing, 0, count, 0)
     }
 
     /// Runs the kernel whose WGSL is `wgsl` `len` times, with what `packing` holds, filling
     /// buffer `id` (0 for none): loaded the first time, and kept with the bind group it was
-    /// last given. Timed, in a pass of its own, if `timer` is made.
-    fn dispatch(&mut self, timer: &mut Timer, wgsl: string, packing: &Packing, id: u32, len: usize) {
+    /// last given. Timed, in a pass of its own, if `timer` is made. Not `len` times but as many as buffer `counted` says, if that
+    /// isn't 0.
+    fn dispatch(
+        &mut self
+        timer: &mut Timer
+        wgsl: string
+        packing: &Packing
+        id: u32
+        len: usize
+        counted: u32
+    ) {
         let at = self.kernel_at(wgsl, packing, id != 0)
         let kept = self.kernels.as_slice().get_ref(at) else return
         let (pipeline, mut bindings) = (kept.pipeline, kept.bindings)
@@ -377,7 +436,9 @@ impl Gpu {
             @if PROFILING {
                 wgpu_compute_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
             }
-            wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1)
+            if counted != 0 {
+                wgpu_compute_pass_encoder_dispatch_workgroups_indirect(pass, self.storage_buffer(counted), 0)
+            } else { wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1) }
             wgpu_compute_pass_encoder_pop_debug_group(pass)
             return
         }
@@ -399,5 +460,65 @@ impl Gpu {
         wgpu_compute_pass_encoder_end(pass)
         wgpu_compute_pass_encoder_release(pass)
         timer.read_back(self, encoder)
+    }
+}
+
+@test
+fn a_kernel_runs_as_often_as_the_gpu_counted() {
+    let mut gpu = Gpu::headless()
+    for many in [0 as u32, 1, 64, 1000, 5000, 9000] {
+        let counts = gpu.upload(&[7 as u32, many])
+        let mut hits: gpu::Atomic<u32> = gpu.atomics(8192)
+        let mut run = gpu.counted(8192)
+        gpu.count(&mut run, &counts, 1)
+        gpu.each_counted(&run, (i) => { if i < hits.len { hits.add(i, 1) } })
+        let mut read: List<u32> = List::with_capacity(8192)
+        for _ in 0..8192 { read.push(9) }
+        gpu.read(&hits.plain(), read.as_slice_mut())
+        let mut ran: u32 = 0
+        for hit, i in read.as_slice() {
+            assert(hit <= 1, "{i} ran once at most")
+            assert(hit == 1 || i as u32 >= many, "{i} of {many} ran")
+            ran += hit
+        }
+        assert(ran < many.min(8192) + 64, "{ran} ran of {many}")
+    }
+}
+
+@test
+fn a_buffer_cleared_between_kernels_is_0() {
+    let mut gpu = Gpu::headless()
+    let mut counts: gpu::Atomic<u32> = gpu.atomics(1000)
+    let mut sums: gpu::Atomic<u32> = gpu.atomics(1000)
+    for _ in 0..3 {
+        gpu.each(1000, (i) => { if i < counts.len { counts.add(i, i as u32 + 1) } })
+        gpu.each(1000, (i) => { if i < counts.len && i < sums.len { sums.add(i, counts.get(i)) } })
+        gpu.clear(&mut counts)
+    }
+    let mut read: List<u32> = List::with_capacity(1000)
+    for _ in 0..1000 { read.push(9) }
+    gpu.read(&sums.plain(), read.as_slice_mut())
+    for sum, i in read.as_slice() { assert(sum == (i as u32 + 1) * 3, "{sum} at {i}") }
+    gpu.read(&counts.plain(), read.as_slice_mut())
+    for count in read.as_slice() { assert(count == 0, "cleared") }
+}
+
+@test
+fn buffers_that_swap_places_are_told_apart() {
+    let mut gpu = Gpu::headless()
+    let mut now: gpu::Buffer<u32> = gpu.buffer(100)
+    let mut next: gpu::Buffer<u32> = gpu.buffer(100)
+    gpu.fill(&mut now, (i) => i as u32)
+    for _ in 0..25 {
+        let from = now
+        gpu.fill(&mut next, (i) => from.clamped(i) * 2 % 1009 + 1)
+        som::mem::swap(&mut now, &mut next)
+    }
+    let mut read = [0 as u32; 100]
+    gpu.read(&now, &mut read)
+    for got, i in read {
+        let mut wanted = i as u32
+        for _ in 0..25 { wanted = wanted * 2 % 1009 + 1 }
+        assert(got == wanted, "{got} at {i}, not {wanted}")
     }
 }

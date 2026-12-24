@@ -102,8 +102,14 @@ impl Gpu {
     /// struct of them, every item 0. `let cells: Cells = gpu.room(count);`
     pub fn room<T: Room>(&mut self, len: usize) -> T = Room::room(self, len)
 
-    /// Makes every byte of storage buffer `id` 0.
+    /// Makes every byte of storage buffer `id` 0. Between kernels by one more of them, in the same pass: clearing it any other
+    /// way ends the pass, and costs far more than the clearing.
     fn zero(&mut self, id: u32) {
+        if self.has_computing {
+            let words: gpu::Atomic<u32> = gpu::Atomic { id, len: (self.storage_size(id) / 4) as usize }
+            self.each(words.len, (i) => words.set(i, 0))
+            return
+        }
         let encoder = self.encoder()
         wgpu_command_encoder_clear_buffer(encoder, self.storage_buffer(id), 0, self.storage_size(id))
     }
@@ -250,7 +256,7 @@ impl Gpu {
         let encoder = self.encoder()
         wgpu_command_encoder_copy_buffer_to_buffer(encoder, self.storage_buffer(buffer.id), 0, staging, 0, size as u64)
         self.send()
-        if !mapped(self.instance, staging, size) {
+        if !mapped(self.instance, self.device, staging, size) {
             @fail("the GPU's buffer couldn't be read")
         }
         memcpy(into as *, wgpu_buffer_get_const_mapped_range(staging, 0, size), size)
@@ -440,7 +446,8 @@ mod fn zeroed_words(count: usize) -> List<u32> {
     words
 }
 
-mod fn mapped(instance: WGPUInstanceImpl, buffer: WGPUBufferImpl, size: usize) -> bool {
+/// Maps `buffer` to be read, once the GPU's done with it. The thread sleeps until then, but in a browser.
+mod fn mapped(instance: WGPUInstanceImpl, device: WGPUDeviceImpl, buffer: WGPUBufferImpl, size: usize) -> bool {
     let mut mapped: Waiting<()> = Waiting::new()
     let asked = WGPUBufferMapCallbackInfo {
         mode: WGPUCallbackMode::AllowProcessEvents
@@ -451,6 +458,7 @@ mod fn mapped(instance: WGPUInstanceImpl, buffer: WGPUBufferImpl, size: usize) -
         ..WGPUBufferMapCallbackInfo::INIT
     }
     wgpu_buffer_map_async(buffer, WGPUMapMode::Read, 0, size, asked)
+    @if !WEB { wgpuDevicePoll(device, 1, null()) }
     mapped.wait(instance)
 }
 
