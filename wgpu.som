@@ -333,7 +333,7 @@ pub struct Gpu {
 /// What kind of GPU a `Gpu` is, as the graphics library says: a card of its own, a part of the processor, the processor
 /// itself drawing (no GPU at all), or not said.
 @Eq
-pub enum GpuKind { Discrete = 0, Integrated = 1, Software = 2, Unknown = 3 }
+pub enum GpuKind: i32 { Discrete = 0, Integrated = 1, Software = 2, Unknown = 3 }
 
 impl Copy for GpuKind {}
 
