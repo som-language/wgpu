@@ -125,8 +125,13 @@ impl Packing {
         self.bound.push(id)
     }
 
-    /// The uniform buffer's size: a multiple of 16, at least 16.
+    /// The uniform buffer's size: a multiple of 16, at least 16. Stops the program if that's more than `words` holds.
     mod fn size(&self) -> u64 {
+        if .at > UNIFORM_WORDS * 4 {
+            @fail(
+                "a shader's uniforms take {.at} bytes, and at most {UNIFORM_WORDS * 4} fit: keep what's large, like an array, in a `gpu::Buffer`"
+            )
+        }
         let size = (self.at + 15) / 16 * 16
         if size < 16 { 16 } else { size as u64 }
     }
