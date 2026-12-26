@@ -74,18 +74,19 @@ impl Packing {
 
     fn float(&mut self, x: f32) {
         let mut bits: u32 = 0
-        (&mut bits as *f32).put(0, x)
+        (&mut bits as *f32).put(x)
         self.word(bits)
     }
 
     /// `count` items of `size` numbers each from `data`.
     fn numbers(&mut self, n: gpu::Numbers) {
         let size = n.size as usize
-        let words = n.data as *u32
+        let words = (n.data as *u32).many(n.count as usize * size)
         // One vector, `[f32; 3]`: as a `vec3`.
         if n.count == 1 && size >= 2 {
             self.align(if size == 2 { 8 } else { 16 })
             for c in 0..size {
+                if c >= words.capacity @impossible
                 self.word(*words.at(c))
             }
             return
@@ -94,7 +95,9 @@ impl Packing {
         for k in 0..n.count as usize {
             self.align(16)
             for c in 0..size {
-                self.word(*words.at(k * size + c))
+                let i = k * size + c
+                if i >= words.capacity @impossible
+                self.word(*words.at(i))
             }
         }
         self.align(16)
@@ -103,11 +106,13 @@ impl Packing {
     /// `count` columns of `size` numbers each, 16 bytes apart: a `Matrix`.
     fn columns(&mut self, n: gpu::Numbers) {
         let size = n.size as usize
-        let words = n.data as *u32
+        let words = (n.data as *u32).many(n.count as usize * size)
         for k in 0..n.count as usize {
             self.align(16)
             for c in 0..size {
-                self.word(*words.at(k * size + c))
+                let i = k * size + c
+                if i >= words.capacity @impossible
+                self.word(*words.at(i))
             }
         }
         self.align(16)
@@ -134,7 +139,7 @@ mod fn rgba_bytes(c: Color<Translucent>) -> u32 {
 }
 
 mod fn pack(into: *, value: gpu::Uniform) {
-    let p = (into as *Packing).at_mut(0)
+    let p = (into as *Packing).at_mut()
     match value {
         gpu::Uniform::Float(x) => {
             p.align(4)
@@ -543,7 +548,7 @@ impl Bindings {
                         tlas: s.tlas
                     }
                 )
-                entry.next_in_chain = tlases.as_ptr().at(tlases.len - 1) as *
+                entry.next_in_chain = &tlases[tlases.len - 1] as *
             } else if id & BUFFER_ID != 0 {
                 let buffer = id & (ATOMIC_ID - 1)
                 entry.buffer = gpu.storage_buffer(buffer)

@@ -358,10 +358,8 @@ fn describe(adapter: WGPUAdapterImpl) -> Described {
             if info.device.length == STRLEN {
                 name = string::from_c(info.device.data)
             } else {
-                let mut bytes: List<u8> = List::empty()
-                let at = info.device.data as *u8
-                for i in 0..info.device.length { bytes.push(*at.at(i)) }
-                name = string::from_bytes(bytes.as_slice())
+                let bytes = (info.device.data as *u8).many(info.device.length)
+                name = string::from_bytes(bytes.view(bytes.capacity))
             }
         }
         let kind = if info.adapter_type == WGPUAdapterType::DiscreteGPU {
@@ -397,7 +395,7 @@ impl<T> Waiting<T> {
     mod fn new() -> Waiting<T> = Waiting { done: false, ok: false, value: zeroed() }
 
     /// The one a callback's `userdata` points to.
-    mod fn of(userdata: *) -> &mut Waiting<T> = (userdata as *Waiting<T>).at_mut(0)
+    mod fn of(userdata: *) -> &mut Waiting<T> = (userdata as *Waiting<T>).at_mut()
 
     mod fn finish(&mut self, ok: bool, value: T) {
         self.done = true
@@ -409,7 +407,7 @@ impl<T> Waiting<T> {
     mod fn wait(&self, instance: WGPUInstanceImpl) -> bool {
         // Read where the callback writes it, each time round.
         let at = self as * as *Waiting<T>
-        while !at.at(0).done {
+        while !at.at().done {
             wgpu_instance_process_events(instance)
         }
         self.ok
@@ -613,9 +611,10 @@ impl Gpu {
         // Plain 8-bit colour, as raylib draws: a shader's colours are written as they are.
         let mut capabilities = WGPUSurfaceCapabilities::INIT
         wgpu_surface_get_capabilities(surface, adapter, &mut capabilities)
-        let formats = capabilities.formats as *WGPUTextureFormat
+        let formats = (capabilities.formats as *WGPUTextureFormat).many(capabilities.format_count)
+        if formats.capacity == 0 { @fail "the GPU can't draw to this window" }
         let mut format = *formats.at(0)
-        for i in 0..capabilities.format_count if *formats.at(i) == WGPUTextureFormat::BGRA8Unorm {
+        for i in 0..formats.capacity if *formats.at(i) == WGPUTextureFormat::BGRA8Unorm {
             format = WGPUTextureFormat::BGRA8Unorm
         }
         // `SOM_VSYNC=0` shows each frame as soon as it's drawn, without waiting for the screen:
@@ -623,8 +622,8 @@ impl Gpu {
         let mut present = WGPUPresentMode::Fifo
         let vsync: string? = io::get_env("SOM_VSYNC")
         if vsync == "0" {
-            let modes = capabilities.present_modes as *WGPUPresentMode
-            for i in 0..capabilities.present_mode_count {
+            let modes = (capabilities.present_modes as *WGPUPresentMode).many(capabilities.present_mode_count)
+            for i in 0..modes.capacity {
                 let mode = *modes.at(i)
                 if mode == WGPUPresentMode::Immediate
                     || (mode == WGPUPresentMode::Mailbox && present == WGPUPresentMode::Fifo) {
@@ -1030,11 +1029,12 @@ impl Gpu {
                 wgpu_buffer_release(staging)
                 return
             }
-            let data = wgpu_buffer_get_const_mapped_range(staging, 0, size) as *u8
+            let data = (wgpu_buffer_get_const_mapped_range(staging, 0, size) as *u8).many(size)
             let mut pixels: List<u32> = List::with_capacity((width * height) as usize)
             for y in 0..height {
                 for x in 0..width {
                     let at = (y * row + x * 4) as usize
+                    if at + 2 >= data.capacity @impossible
                     let first = data.take(at) as u32
                     let green = data.take(at + 1) as u32
                     let last = data.take(at + 2) as u32
@@ -1275,7 +1275,7 @@ impl Gpu {
             let asked = WGPUBufferMapCallbackInfo {
                 mode: WGPUCallbackMode::AllowProcessEvents
                 callback: (status, message, slot, unused) => {
-                    let s = (slot as *ReadSlot).at_mut(0)
+                    let s = (slot as *ReadSlot).at_mut()
                     s.state = if status == WGPUMapAsyncStatus::Success { READ_DONE } else { READ_FAILED }
                 }
                 userdata1: &mut self.readings[i] as *

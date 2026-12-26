@@ -46,10 +46,10 @@ mod fn format_bytes(format: WGPUTextureFormat) -> u64 {
 /// `bytes` more for `owner`'s `kind`, in `rows`.
 /// A place for `MAX_OWNERS` counts, each 0, that stays where it is.
 mod fn zeroed_tally() -> *u64 {
-    let mut table = null<u64>()
+    let mut table = null<u64>().many(0)
     table.resize(MAX_OWNERS)
     for i in 0..MAX_OWNERS { table.put(i, 0) }
-    table
+    table as *u64
 }
 
 fn add_held(rows: &mut List<Held>, owner: string, kind: u32, bytes: u64) {
@@ -179,7 +179,8 @@ impl Gpu {
             add_held(&mut rows, self.owner_name(self.buffer_owner[at]), self.buffer_kind[at], self.buffer_sizes[at])
         }
         for owner in 0..self.owners.len + 1 {
-            let cell = self.live_meshes.at(owner.min(MAX_OWNERS - 1))
+            let tally = self.live_meshes.many(MAX_OWNERS)
+            let cell = tally.at(owner.min(MAX_OWNERS - 1))
             add_held(&mut rows, self.owner_name(owner as u32), MEMORY_MESHES, *cell)
         }
         // A draw target is the image it resolves to's: made by whoever made that.

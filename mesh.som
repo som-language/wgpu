@@ -87,7 +87,8 @@ pub struct Mesh<T> {
 
 impl<T> Drop for Mesh<T> {
     fn drop(&mut self) {
-        let cell = self.live.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
+        let tally = self.live.many(MAX_OWNERS)
+        let cell = tally.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
         *cell = *cell - self.bytes
         wgpu_buffer_release(self.vertices)
         wgpu_buffer_release(self.indices)
@@ -179,7 +180,8 @@ impl Gpu {
         wgpu_queue_write_buffer(self.queue, index_buffer, 0, indices, index_bytes as usize)
         @if PROFILING { som::profile::sent("meshes", (vertex_bytes + index_bytes) as usize) }
         let made = vertex_bytes + index_bytes
-        let cell = self.live_meshes.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
+        let tally = self.live_meshes.many(MAX_OWNERS)
+        let cell = tally.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
         *cell = *cell + made
         Mesh {
             vertices: vertex_buffer

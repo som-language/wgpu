@@ -696,6 +696,12 @@ fn mip_count(width: i32, height: i32) -> u32 {
 fn halve(from: *u32, width: i32, height: i32) -> List<u32> {
     let across = (width / 2).max(1)
     let down = (height / 2).max(1)
+    let pixels = from.many((width * height) as usize)
+    let pixel = (x: i32, y: i32) => {
+        let at = (y * width + x) as usize
+        if at >= pixels.capacity @impossible
+        pixels.take(at)
+    }
     let mut made: List<u32> = List::with_capacity((across * down) as usize)
     for y in 0..down {
         let top = 2 * y
@@ -705,10 +711,10 @@ fn halve(from: *u32, width: i32, height: i32) -> List<u32> {
             let right = (2 * x + 1).min(width - 1)
             made.push(
                 average4(
-                    from.take((top * width + left) as usize)
-                    from.take((top * width + right) as usize)
-                    from.take((bottom * width + left) as usize)
-                    from.take((bottom * width + right) as usize)
+                    pixel(left, top)
+                    pixel(right, top)
+                    pixel(left, bottom)
+                    pixel(right, bottom)
                 )
             )
         }
