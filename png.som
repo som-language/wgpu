@@ -13,7 +13,7 @@ pub trait SavePng {
 }
 
 impl<T: image::Rgba8> SavePng for gpu::Image<T> {
-    fn save_png(&self, gpu: &mut Gpu, path: string) -> !{
+    fn save_png(&self, gpu: &mut Gpu, path: string) -> ! {
         let mut items: List<T> = List::with_capacity(self.len)
         for _ in 0..self.len {
             items.push(mem::zeroed())
