@@ -17,13 +17,13 @@ impl Gpu {
     /// thread of the last group reaches. To be timed, it's run through a `Span`:
     /// `span.fill(gpu, …)`.
     @contract kernel(i) => i < items.len, "a position in it"
-    pub fn fill<T, F: fn(usize) -> T>(&mut self, items: &mut gpu::Buffer<T>, kernel: F) {
+    pub fn fill<T, F is fn(usize) -> T>(&mut self, items: &mut gpu::Buffer<T>, kernel: F) {
         let mut untimed = Timer::off()
         self.run(&mut untimed, items.id, items.len, 0, kernel)
     }
 
     /// Fills `image`: the item at position `p` is what `kernel` gives for `p`.
-    pub fn fill<T, F: fn(Vec2i) -> T>(&mut self, image: &mut gpu::Image<T>, kernel: F) {
+    pub fn fill<T, F is fn(Vec2i) -> T>(&mut self, image: &mut gpu::Image<T>, kernel: F) {
         let mut untimed = Timer::off()
         self.run(&mut untimed, image.id, image.len, image.width, kernel)
     }
@@ -31,7 +31,7 @@ impl Gpu {
     /// Fills `texture`: its pixel at `p` is what `kernel` gives for `p`. Only one a kernel
     /// can write (`gpu::Writable`), and not read while it's filled: an `update` of one takes
     /// another to fill.
-    pub fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(
+    pub fn fill<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i) -> T>(
         &mut self
         texture: &mut gpu::Texture<T, S>
         kernel: F
@@ -43,11 +43,11 @@ impl Gpu {
     /// Fills `first` and `second`, two textures of one size, in one run for each pixel: `kernel` gives both of its values. For what works out
     /// two things from what it reads once, where two `fill`s would each read it.
     pub fn fill_both<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    F: fn(Vec2i) -> (T, U)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    F is fn(Vec2i) -> (T, U)
     >(&mut self, first: &mut gpu::Texture<T, S>, second: &mut gpu::Texture<U, R>, kernel: F) {
         let mut untimed = Timer::off()
         self.fill_both_textures(&mut untimed, first, second, kernel)
@@ -55,13 +55,13 @@ impl Gpu {
 
     /// Fills `first`, `second` and `third`, three textures of one size, in one run for each pixel, as `fill_both` does two.
     pub fn fill_three<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    V: gpu::Texel
-    Q: gpu::Holds<V> + gpu::Writable<V>
-    F: fn(Vec2i) -> (T, U, V)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    V is gpu::Texel
+    Q is gpu::Holds<V> + gpu::Writable<V>
+    F is fn(Vec2i) -> (T, U, V)
     >(&mut self, first: &mut gpu::Texture<T, S>, second: &mut gpu::Texture<U, R>, third: &mut gpu::Texture<V, Q>, kernel: F) {
         let mut untimed = Timer::off()
         self.fill_three_textures(&mut untimed, first, second, third, kernel)
@@ -69,13 +69,13 @@ impl Gpu {
 
     /// `fill_three`, timed by `timer`.
     mod fn fill_three_textures<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    V: gpu::Texel
-    Q: gpu::Holds<V> + gpu::Writable<V>
-    F: fn(Vec2i) -> (T, U, V)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    V is gpu::Texel
+    Q is gpu::Holds<V> + gpu::Writable<V>
+    F is fn(Vec2i) -> (T, U, V)
     >(
         &mut self
         timer: &mut Timer
@@ -112,11 +112,11 @@ impl Gpu {
 
     /// `fill_both`, timed by `timer`.
     mod fn fill_both_textures<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    F: fn(Vec2i) -> (T, U)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    F is fn(Vec2i) -> (T, U)
     >(&mut self, timer: &mut Timer, first: &mut gpu::Texture<T, S>, second: &mut gpu::Texture<U, R>, kernel: F) {
         if first.width != second.width || first.height != second.height { @fail("only textures of one size are filled together") }
         let a = first.written()
@@ -141,7 +141,7 @@ impl Gpu {
     }
 
     /// `fill` of `texture`, timed by `timer`: a run for each pixel, stored where it's for.
-    mod fn fill_texture<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(
+    mod fn fill_texture<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i) -> T>(
         &mut self
         timer: &mut Timer
         texture: &mut gpu::Texture<T, S>
@@ -165,7 +165,7 @@ impl Gpu {
     }
 
     /// Fills `volume`: its cell at `p` (across, down and deep) is what `kernel` gives for `p`.
-    pub fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(
+    pub fn fill<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec3i) -> T>(
         &mut self
         volume: &mut gpu::Volume<T, S>
         kernel: F
@@ -175,7 +175,7 @@ impl Gpu {
     }
 
     /// `fill` of `volume`, timed by `timer`: a run for each cell, 4 by 4 by 4 of them to a group of threads.
-    mod fn fill_volume<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(
+    mod fn fill_volume<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec3i) -> T>(
         &mut self
         timer: &mut Timer
         volume: &mut gpu::Volume<T, S>
@@ -204,7 +204,7 @@ impl Gpu {
     /// Changes each pixel of `texture`: the one at `p` becomes what `kernel` gives for `p` and
     /// the pixel as it was. A kernel can't read a texture it writes, so another of its size
     /// is filled, kept for the next time, and copied back.
-    pub fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(
+    pub fn update<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i, T) -> T>(
         &mut self
         texture: &mut gpu::Texture<T, S>
         kernel: F
@@ -214,7 +214,7 @@ impl Gpu {
     }
 
     /// `update` of `texture`, timed by `timer`: its spare filled, and what's in the two swapped (`swap_ids`), where it was copied back.
-    mod fn update_texture<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(
+    mod fn update_texture<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i, T) -> T>(
         &mut self
         timer: &mut Timer
         texture: &mut gpu::Texture<T, S>
@@ -232,14 +232,14 @@ impl Gpu {
     /// below `items.len`, but where the kernel waits at a `gpu::barrier()`, which every thread
     /// of the last group reaches.
     @contract kernel(i, item) => i < items.len, "a position in it"
-    pub fn update<T, F: fn(usize, T) -> T>(&mut self, items: &mut gpu::Buffer<T>, kernel: F) {
+    pub fn update<T, F is fn(usize, T) -> T>(&mut self, items: &mut gpu::Buffer<T>, kernel: F) {
         let mut untimed = Timer::off()
         self.run(&mut untimed, items.id, items.len, 0, kernel)
     }
 
     /// Changes each item of `image` where it is: the item at `p` becomes what `kernel` gives
     /// for `p` and the item as it was.
-    pub fn update<T, F: fn(Vec2i, T) -> T>(&mut self, image: &mut gpu::Image<T>, kernel: F) {
+    pub fn update<T, F is fn(Vec2i, T) -> T>(&mut self, image: &mut gpu::Image<T>, kernel: F) {
         let mut untimed = Timer::off()
         self.run(&mut untimed, image.id, image.len, image.width, kernel)
     }
@@ -249,7 +249,7 @@ impl Gpu {
     /// more, but where the kernel waits at a `gpu::barrier()`, which every thread of the last
     /// group reaches.
     @contract kernel(i) => i < count, "one of the runs"
-    pub fn each<F: fn(usize)>(&mut self, count: usize, kernel: F) {
+    pub fn each<F is fn(usize)>(&mut self, count: usize, kernel: F) {
         let mut untimed = Timer::off()
         self.run_each(&mut untimed, count, kernel)
     }
@@ -286,7 +286,7 @@ impl Gpu {
     /// gpu.each_counted(&living, (i) => { if i < counts.clamped(0) as usize { … } })
     /// ```
     @contract kernel(i) => i < count.most, "one of those there may be"
-    pub fn each_counted<F: fn(usize)>(&mut self, count: &Counted, kernel: F) {
+    pub fn each_counted<F is fn(usize)>(&mut self, count: &Counted, kernel: F) {
         let mut packing = Packing::new()
         let into = &mut packing as *
         gpu::each_uniform(&kernel, (i, name, value) => pack(into, value))
@@ -350,10 +350,10 @@ struct KernelRecipe { device: WGPUDeviceImpl, layout: WGPUPipelineLayoutImpl, wg
 fn kernel_beside(recipe: KernelRecipe) -> Made<WGPUComputePipelineImpl> = recipe.made()
 
 impl KernelRecipe {
-    fn of(device: WGPUDeviceImpl, bindings: &Bindings, wgsl: string, version: Version, picking: Picking) -> KernelRecipe {
+    fn of(device: WGPUDeviceImpl, bindings: &Bindings, wgsl: string, version: Version, picking: Picking) -> Self {
         wgpu_device_add_ref(device)
         wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
-        KernelRecipe { device, layout: bindings.pipeline_layout, wgsl, version, picking }
+        Self { device, layout: bindings.pipeline_layout, wgsl, version, picking }
     }
 
     /// Made: what takes long.

@@ -7,7 +7,7 @@ use som::gpu
 impl Gpu {
     /// Draws fragment shader `shader`, a closure taking a `Fragment`, over the whole window, or the part
     /// of it `draw_in` gave.
-    pub fn fullscreen<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, shader: U) {
+    pub fn fullscreen<A: Alpha, U is fn(gpu::Fragment) -> Color<A>>(&mut self, shader: U) {
         let wgsl = self.shader_source(&shader)
         let mut s: Shader<U> = Shader::of(wgsl)
         s.fullscreen(self, shader)
@@ -18,7 +18,7 @@ impl Gpu {
     /// window of any shape, with bars of what's there already beside it or above and below,
     /// black at the start of a frame. Its `frag.uv` and `frag.size` are of what it's drawn
     /// in, not the window.
-    pub fn fitted<A: Alpha, U: fn(gpu::Fragment) -> Color<A>>(&mut self, width: f32, height: f32, shader: U) {
+    pub fn fitted<A: Alpha, U is fn(gpu::Fragment) -> Color<A>>(&mut self, width: f32, height: f32, shader: U) {
         let (ax, ay, aw, ah) = self.area()
         let scale = (aw as f32 / width).min(ah as f32 / height)
         let (w, h) = (width * scale, height * scale)
@@ -77,10 +77,10 @@ impl ShaderRecipe {
         wgsl: string
         version: Version
         picking: Picking
-    ) -> ShaderRecipe {
+    ) -> Self {
         wgpu_device_add_ref(device)
         wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
-        ShaderRecipe { device, layout: bindings.pipeline_layout, format, wgsl, version, picking }
+        Self { device, layout: bindings.pipeline_layout, format, wgsl, version, picking }
     }
 
     /// Made: what takes long.
@@ -242,20 +242,20 @@ pub struct Shader<U> {
     can_time: bool
 }
 
-impl<A: Alpha, U: fn(gpu::Fragment) -> Color<A>> Shader<U> {
+impl Shader where A: Alpha, U is fn(gpu::Fragment) -> Color<A> {
     /// For a shader closure, drawn below: the bound is what tells it `frag` is a `Fragment`.
     /// Nothing is loaded yet: it is, the first time it's drawn.
-    pub fn empty() -> Shader<U> {
+    pub fn empty() -> Self {
         Shader { shader: gpu::Compiled { wgsl: "" }, timer: Timer::off(), can_time: true }
     }
 }
 
-impl<U> Shader<U> {
+impl Shader {
     /// The shader `wgsl` is.
-    fn of(wgsl: string) -> Shader<U> = Shader { shader: gpu::Compiled { wgsl }, timer: Timer::off(), can_time: false }
+    fn of(wgsl: string) -> Self = Shader { shader: gpu::Compiled { wgsl }, timer: Timer::off(), can_time: false }
 
     /// Fragment shader `entry`, a function, drawn with a `U` of uniforms.
-    pub fn fragment<A: Alpha, F: fn(gpu::Fragment, &U) -> Color<A>>(entry: F) -> Shader<U> {
+    pub fn fragment<A: Alpha, F is fn(gpu::Fragment, &U) -> Color<A>>(entry: F) -> Self {
         Shader { shader: gpu::Compiled::fragment(entry), timer: Timer::off(), can_time: true }
     }
 

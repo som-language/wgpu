@@ -55,7 +55,7 @@ impl Gpu {
         @if PROFILING {
             if self.timing {
                 let q = WGPUQuerySetDescriptor {
-                    type_: WGPUQueryType::Timestamp
+                    type: WGPUQueryType::Timestamp
                     count: 2 * MAX_PASSES
                     ..WGPUQuerySetDescriptor::INIT
                 }

@@ -391,11 +391,11 @@ mod struct Waiting<T> {
     value: T
 }
 
-impl<T> Waiting<T> {
-    mod fn new() -> Waiting<T> = Waiting { done: false, ok: false, value: zeroed() }
+impl Waiting {
+    mod fn new() -> Self = Waiting { done: false, ok: false, value: zeroed() }
 
     /// The one a callback's `userdata` points to.
-    mod fn of(userdata: *) -> &mut Waiting<T> = (userdata as *Waiting<T>).at_mut()
+    mod fn of(userdata: *) -> &mut Self = (userdata as *Self).at_mut()
 
     mod fn finish(&mut self, ok: bool, value: T) {
         self.done = true
@@ -406,7 +406,7 @@ impl<T> Waiting<T> {
     /// Waits for wgpu to call back: whether what was asked went right.
     mod fn wait(&self, instance: WGPUInstanceImpl) -> bool {
         // Read where the callback writes it, each time round.
-        let at = self as * as *Waiting<T>
+        let at = self as * as *Self
         while !at.at().done {
             wgpu_instance_process_events(instance)
         }
@@ -601,7 +601,7 @@ fn window_surface(instance: WGPUInstanceImpl, window: gpu::WindowHandle) -> WGPU
 impl Gpu {
     /// The GPU, drawing to `window`: one a window library opened (`sdl::Window::open`). Each
     /// frame starts with `frame(&window)`, which sizes what's drawn to the window.
-    pub fn open<W: gpu::Window>(window: &W) -> Gpu {
+    pub fn open<W is gpu::Window>(window: &W) -> Self {
         let instance = wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
         let surface = window_surface(instance, window.handle())
         let adapter = find_adapter(instance, surface)
@@ -631,26 +631,32 @@ impl Gpu {
                 }
             }
         }
-        let mut gpu = Gpu { windowed: true, surface, format, present, ..Gpu::on(instance, adapter, device, described) }
+        let mut gpu = Self {
+            windowed: true
+            surface
+            format
+            present
+            ..Self::on(instance, adapter, device, described)
+        }
         gpu.fit(window)
         gpu
     }
 
     /// The GPU without a window: for compute kernels, and reading back what they work out.
     /// Nothing is drawn: `frame` and `present` aren't for it.
-    pub fn headless() -> Gpu {
+    pub fn headless() -> Self {
         let instance = wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
         let adapter = find_adapter(instance, zeroed())
         let described = describe(adapter)
         let device = open_device(instance, adapter, &described)
-        Gpu::on(instance, adapter, device, described)
+        Self::on(instance, adapter, device, described)
     }
 
     /// `device`, of the GPU `described`, with nothing made on it yet, and no window.
-    fn on(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, device: WGPUDeviceImpl, described: Described) -> Gpu {
+    fn on(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, device: WGPUDeviceImpl, described: Described) -> Self {
         let pass_times: string? = io::get_env("SOM_PASS_TIMES")
         let groups: string? = io::get_env("SOM_GPU_GROUPS")
-        Gpu {
+        Self {
             windowed: false
             instance
             surface: zeroed()
@@ -761,7 +767,7 @@ impl Gpu {
     pub fn hide_lines(&mut self, hiding: bool) { .hides_lines = hiding }
 
     /// Where it traces rays, its storage buffers made to build acceleration structures from.
-    fn with_rays(mut self) -> Gpu {
+    fn with_rays(mut self) -> Self {
         if self.ray_queries {
             self.storage = STORAGE | (BLAS_INPUT as WGPUBufferUsage)
         }
@@ -835,7 +841,7 @@ impl Gpu {
     }
 
     /// Sizes the surface to `window`, if it isn't.
-    fn fit<W: gpu::Window>(&mut self, window: &W) {
+    fn fit<W is gpu::Window>(&mut self, window: &W) {
         let pixels = window.pixels()
         let width = pixels.x
         let height = pixels.y
@@ -883,7 +889,7 @@ impl Gpu {
 
     /// Starts a frame on `window`, the one it was opened with, sized to it: after the window's own
     /// `frame`, which takes its input. While the window can't be seen, nothing is drawn (`shown`).
-    pub fn frame<W: gpu::Window>(&mut self, window: &W) {
+    pub fn frame<W is gpu::Window>(&mut self, window: &W) {
         @if PROFILING {
             self.profile_read()
         }

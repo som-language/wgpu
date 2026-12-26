@@ -70,7 +70,7 @@ pub struct Clip {
 /// to transparent black first (`Gpu::clear_layer` clears it for the next), the others are drawn
 /// over what's there, with no depth test.
 @Copy
-pub struct Layer<T: gpu::Texel = Color<Translucent>, S: gpu::Holds<T> = T::Storage> {
+pub struct Layer<T is gpu::Texel = Color<Translucent>, S is gpu::Holds<T> = T::Storage> {
     pub array: gpu::TextureArray<T, S>
     pub layer: i32
     pub level: i32
@@ -78,7 +78,7 @@ pub struct Layer<T: gpu::Texel = Color<Translucent>, S: gpu::Holds<T> = T::Stora
 
 /// A `Layer`, of face `face` (0 to 5: +x, -x, +y, -y, +z, -z) at mipmap level `level` of `cube`.
 @Copy
-pub struct Face<T: gpu::Texel = Color<Translucent>, S: gpu::Holds<T> = T::Storage> {
+pub struct Face<T is gpu::Texel = Color<Translucent>, S is gpu::Holds<T> = T::Storage> {
     pub cube: gpu::Cube<T, S>
     pub face: i32
     pub level: i32
@@ -99,12 +99,12 @@ pub struct Layered {
 }
 
 /// The format of a texture of `T`s `channels` to a pixel, kept as `S`.
-fn kept_as<T, S: gpu::Holds<T>>(channels: usize) -> WGPUTextureFormat = format_of(
+fn kept_as<T, S is gpu::Holds<T>>(channels: usize) -> WGPUTextureFormat = format_of(
     channels
     S::kind() else gpu::Stored::Byte
 )
 
-impl<T: gpu::Texel, S: gpu::Holds<T>> Layer<T, S> {
+impl Layer where T is gpu::Texel, S is gpu::Holds<T> {
     /// It as a draw needs it, in `format`.
     fn layered(self, format: WGPUTextureFormat) -> Layered = Layered {
         id: self.array.id
@@ -118,7 +118,7 @@ impl<T: gpu::Texel, S: gpu::Holds<T>> Layer<T, S> {
     }
 }
 
-impl<T: gpu::Texel, S: gpu::Holds<T>> Face<T, S> {
+impl Face where T is gpu::Texel, S is gpu::Holds<T> {
     /// It as a draw needs it, in `format`.
     fn layered(self, format: WGPUTextureFormat) -> Layered = Layered {
         id: self.cube.id
@@ -150,11 +150,11 @@ pub struct ImageDepths<T> {
     pub image: gpu::Image<T>
 }
 
-impl<A: Alpha> Destination<Color<A>> for Screen {
+impl Destination<Color<A>> for Screen where A: Alpha {
     fn place(self) -> Place = Place::Screen
 }
 
-impl<A: Alpha> Destination<Color<A>> for Clip {
+impl Destination<Color<A>> for Clip where A: Alpha {
     fn place(self) -> Place = Place::Clip(self)
 }
 
@@ -165,28 +165,31 @@ impl<A: Alpha> Destination<Color<A>> for Clip {
 /// next); the others are drawn over what's there, as the material's `Blend` says.
 /// Multisampled, if the texture is, and resolved. A material is drawn to one kind of texture:
 /// the same samples to a pixel and format.
-impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for &mut gpu::Texture<T, S> {
+impl Destination<T> for &mut gpu::Texture<T, S> where T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable {
     fn place(self) -> Place = Place::Texture(self.id)
 }
 
 /// An opaque colour into a texture that keeps alpha, which is 1 where it's drawn and 0 where
 /// nothing is: how much of each pixel was drawn to.
-impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for &mut gpu::Texture<Color<Translucent, C>, S> {
+impl Destination<Color<Opaque, C>> for &mut gpu::Texture<Color<Translucent, C>, S>
+    where C: ColorSpace, S is gpu::Holds<Color<Translucent, C>> + gpu::Drawable {
     fn place(self) -> Place = Place::Texture(self.id)
 }
 
 /// Light into a texture of numbers that holds light (`Vec4`, as a renderer's pictures are, which kernels write): light is numbers
 /// already, so drawn as it is, or added, as the material's `Blend` says.
-impl<A: Alpha, S: gpu::Holds<Vec4> + gpu::Drawable> Destination<Color<A, Linear>> for &mut gpu::Texture<Vec4, S> {
+impl Destination<Color<A, Linear>> for &mut gpu::Texture<Vec4, S>
+    where A: Alpha, S is gpu::Holds<Vec4> + gpu::Drawable {
     fn place(self) -> Place = Place::Texture(self.id)
 }
 
-impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Layer<T, S> {
+impl Destination<T> for Layer where T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable {
     fn place(self) -> Place = Place::Layer(self.layered(kept_as<T, S>(T::channels())))
 }
 
 /// An opaque colour into a layer that keeps alpha, 1 where it's drawn, as into a texture.
-impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Layer<Color<Translucent, C>, S> {
+impl Destination<Color<Opaque, C>> for Layer<Color<Translucent, C>, S>
+    where C: ColorSpace, S is gpu::Holds<Color<Translucent, C>> + gpu::Drawable {
     fn place(self) -> Place = Place::Layer(
         Layered {
             id: self.array.id
@@ -201,12 +204,13 @@ impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destin
     )
 }
 
-impl<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable> Destination<T> for Face<T, S> {
+impl Destination<T> for Face where T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable {
     fn place(self) -> Place = Place::Face(self.layered(kept_as<T, S>(T::channels())))
 }
 
 /// An opaque colour into a face that keeps alpha, 1 where it's drawn, as into a texture.
-impl<C: ColorSpace, S: gpu::Holds<Color<Translucent, C>> + gpu::Drawable> Destination<Color<Opaque, C>> for Face<Color<Translucent, C>, S> {
+impl Destination<Color<Opaque, C>> for Face<Color<Translucent, C>, S>
+    where C: ColorSpace, S is gpu::Holds<Color<Translucent, C>> + gpu::Drawable {
     fn place(self) -> Place = Place::Face(
         Layered {
             id: self.cube.id
@@ -229,14 +233,14 @@ impl Destination<DepthOnly> for DepthLayer {
 /// where there's none. The first draw to an image each frame clears it (`clear` does, for the
 /// next); the others add to what's there, nearer pixels hiding those behind. Works without a
 /// window.
-impl<T> Destination<T> for &mut gpu::Image<T> {
+impl Destination<T> for &mut gpu::Image<T> where T {
     fn place(self) -> Place = Place::Image(
         gpu::Image { id: self.id, width: self.width, height: self.height }
         items_of<T>()
     )
 }
 
-impl<T> Destination<DepthOnly> for ImageDepths<T> {
+impl Destination<DepthOnly> for ImageDepths {
     fn place(self) -> Place = Place::ImageDepths(
         gpu::Image { id: self.image.id, width: self.image.width, height: self.image.height }
         items_of<T>()
@@ -346,9 +350,9 @@ pub struct Material<A, U, K> {
     hiding: WGPURenderPipelineImpl?
 }
 
-impl<A, P> Material<A, (), P> {
+impl Material<A, (), P> where A, P {
     /// Shaders that take no uniforms: drawn with `()` for them.
-    pub fn plain<S, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P>(vertex: V, fragment: F) -> Material<A, (), P> {
+    pub fn plain<S, V is fn(A) -> gpu::Vertex<S>, F is fn(S) -> P>(vertex: V, fragment: F) -> Self {
         Material {
             vertex: gpu::vertex(vertex)
             fragment: gpu::fragment(fragment)
@@ -382,7 +386,7 @@ impl<A, P> Material<A, (), P> {
     }
 }
 
-impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shaders<V, F>, P> {
+impl Material<A, gpu::Shaders<V, F>, P> where A, S, P, V is fn(A) -> gpu::Vertex<S>, F is fn(S) -> P {
     /// Shaders written as closures, drawn with a `gpu::Shaders` of them: what each captures
     /// are the uniforms of both. The pair is written out where it's drawn, so each draw
     /// captures what's current, and is compiled the first time it is:
@@ -397,7 +401,7 @@ impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shader
     ///     }
     /// })
     /// ```
-    pub fn closures() -> Material<A, gpu::Shaders<V, F>, P> {
+    pub fn closures() -> Self {
         Material {
             vertex: ""
             fragment: ""
@@ -431,14 +435,14 @@ impl<A, S, P, V: fn(A) -> gpu::Vertex<S>, F: fn(S) -> P> Material<A, gpu::Shader
     }
 }
 
-impl<A, U, P> Material<A, U, P> {
+impl Material<A, U, P> where A, U, P {
     /// `vertex` gives the `S` that `fragment` takes: the types say they go together. What
     /// `fragment` gives, `P`, says where it draws: a colour, to the screen or a `Target`; a
     /// struct of numbers and vectors (`f32`, `u32`, `i32`, `Vec2`, `Vec3`, `Vec4`), to an
     /// `Image<P>`, each field drawn to a target of its own and packed into the image's items,
     /// which a kernel reads, `image.get(p)`. At most 8 fields, and what they come to is limited
     /// by the GPU's (32 bytes a pixel at least: a `Vec3` takes 16).
-    pub fn new<S, V: fn(A, &U) -> gpu::Vertex<S>, F: fn(S, &U) -> P>(vertex: V, fragment: F) -> Material<A, U, P> {
+    pub fn new<S, V is fn(A, &U) -> gpu::Vertex<S>, F is fn(S, &U) -> P>(vertex: V, fragment: F) -> Self {
         Material {
             vertex: gpu::vertex(vertex)
             fragment: gpu::fragment(fragment)
@@ -472,11 +476,11 @@ impl<A, U, P> Material<A, U, P> {
     }
 }
 
-impl<A, U, P: gpu::Pixel> Material<A, U, P> {
+impl Material<A, U, P> where A, U, P is gpu::Pixel {
     /// How what it draws to a `Target`, a `Layer` or a `Face` meets what's there: written over
     /// it as it is (the default), added to it, or laid over it. Given where it's made,
     /// `Material::new(vertex, fragment).blend(Blend::Added)`.
-    pub fn blend(self, blend: Blend) -> Material<A, U, P> {
+    pub fn blend(self, blend: Blend) -> Self {
         let mut made = self
         made.unloaded("blend")
         made.blend = blend
@@ -484,11 +488,11 @@ impl<A, U, P: gpu::Pixel> Material<A, U, P> {
     }
 }
 
-impl<A, U, P> Material<A, U, P> {
+impl Material<A, U, P> where A, U, P {
     /// Draws each triangle only from the side it faces, where its corners go round anticlockwise as it's seen, and not from its back:
     /// for a mesh of closed shapes, whose backs are hidden behind their fronts anyway. A surface seen from both sides (a cloth, a leaf)
     /// is drawn with a triangle for each.
-    pub fn cull_back(self) -> Material<A, U, P> {
+    pub fn cull_back(self) -> Self {
         let mut made = self
         made.unloaded("cull_back")
         made.culled = true
@@ -496,12 +500,12 @@ impl<A, U, P> Material<A, U, P> {
     }
 }
 
-impl<A, U> Material<A, U, DepthOnly> {
+impl Material<A, U, DepthOnly> where A, U {
     /// A vertex shader alone, for drawing depths: drawn to a `DepthLayer`, from a light's point
     /// of view, nearer pixels hiding those behind, or to `ImageDepths`. What `vertex` passes on
     /// isn't used, so it can pass a number. Its depths are 0 at the light's near plane and 1 at
     /// its far.
-    pub fn depth<S, V: fn(A, &U) -> gpu::Vertex<S>>(vertex: V) -> Material<A, U, DepthOnly> {
+    pub fn depth<S, V is fn(A, &U) -> gpu::Vertex<S>>(vertex: V) -> Self {
         Material {
             vertex: gpu::vertex(vertex)
             fragment: ""
@@ -537,7 +541,7 @@ impl<A, U> Material<A, U, DepthOnly> {
     /// Pushes the depths it draws away from the light, by `constant` of the least step a depth
     /// has and `slope` times how steeply the triangle goes away, so a surface isn't in its own
     /// shadow where the map's pixels are bigger than what they hold. Given where it's made.
-    pub fn bias(self, constant: i32, slope: f32) -> Material<A, U, DepthOnly> {
+    pub fn bias(self, constant: i32, slope: f32) -> Self {
         let mut made = self
         made.unloaded("bias")
         made.bias = constant
@@ -546,11 +550,11 @@ impl<A, U> Material<A, U, DepthOnly> {
     }
 }
 
-impl<A, U, K> Material<A, U, K> {
+impl Material {
     /// Which pixels it draws are kept, by their depth against what's there: those nearer (the
     /// default), those as near, after a prepass, or all. Given where it's made,
     /// `Material::new(vertex, fragment).depth_test(DepthTest::Off)`.
-    pub fn depth_test(self, test: DepthTest) -> Material<A, U, K> {
+    pub fn depth_test(self, test: DepthTest) -> Self {
         let mut made = self
         made.unloaded("depth_test")
         made.flat = test == DepthTest::Off
@@ -568,14 +572,14 @@ impl<A, U, K> Material<A, U, K> {
     /// `mesh`'s triangles, with `uniforms`, into `into`: the screen, a `Target`, a `Layer`, a
     /// `Face` or a `Clip` for a material of a colour; an `Image<T>` for one of a `T`;
     /// a `DepthLayer` or `ImageDepths` for one of `DepthOnly`. Each says how it's drawn to.
-    pub fn draw<D: Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U) {
+    pub fn draw<D is Destination<K>>(&mut self, gpu: &mut Gpu, into: D, mesh: &Mesh<A>, uniforms: U) {
         self.draw_instanced(gpu, into, mesh, uniforms, 1)
     }
 
     /// `mesh`'s triangles drawn `instances` times, with `uniforms`: the same mesh, with what
     /// differs between the draws, a place or a colour, read by the vertex shader from a `Buffer`
     /// the uniforms hold, by `gpu::instance()`, the number of the draw.
-    pub fn draw_instanced<D: Destination<K>>(
+    pub fn draw_instanced<D is Destination<K>>(
         &mut self
         gpu: &mut Gpu
         into: D
@@ -589,7 +593,7 @@ impl<A, U, K> Material<A, U, K> {
     /// each kernel run that keeps one adding it to a list and 1 to `count`, are drawn without
     /// a draw for each dead one: the vertex shader reads which from the list, by
     /// `gpu::instance()`.
-    pub fn draw_counted<D: Destination<K>>(
+    pub fn draw_counted<D is Destination<K>>(
         &mut self
         gpu: &mut Gpu
         into: D
@@ -599,7 +603,7 @@ impl<A, U, K> Material<A, U, K> {
     ) = self.draw_times(gpu, into, mesh, uniforms, 0, gpu.storage_buffer(count.id))
 
     /// `draw_instanced`, or with `counted`, `draw_counted` of that buffer.
-    fn draw_times<D: Destination<K>>(
+    fn draw_times<D is Destination<K>>(
         &mut self
         gpu: &mut Gpu
         into: D

@@ -19,11 +19,11 @@ mod struct Picking { words: [u32; 16], mod count: usize }
 mod struct Version { values: [u32; 16], mod general: bool }
 
 impl Picking {
-    mod fn none_at_all() -> Picking = Picking { words: [0; 16], count: 0 }
+    mod fn none_at_all() -> Self = Self { words: [0; 16], count: 0 }
 
     /// What `wgsl` says.
-    mod fn of(wgsl: string) -> Picking {
-        let mut picking = Picking::none_at_all()
+    mod fn of(wgsl: string) -> Self {
+        let mut picking = Self::none_at_all()
         for line in wgsl.split(&"\n") {
             // It's said before anything of the shader's own.
             if !line.starts_with(&"//") { break }
@@ -44,7 +44,7 @@ impl Picking {
     }
 
     /// What picks either of two shaders drawn together.
-    mod fn with(&self, other: &Picking) -> Picking {
+    mod fn with(&self, other: &Self) -> Self {
         let mut both = *self
         for i in 0..16 { if i < other.count { both.add(other.words[i]) } }
         both
@@ -59,9 +59,9 @@ impl Picking {
 }
 
 impl Version {
-    mod fn general_one() -> Version = Version { values: [0; 16], general: true }
+    mod fn general_one() -> Self = Self { values: [0; 16], general: true }
 
-    mod fn is(&self, other: &Version) -> bool {
+    mod fn is(&self, other: &Self) -> bool {
         if .general || other.general { return .general == other.general }
         for i in 0..16 { if .values[i] != other.values[i] { return false } }
         true
@@ -103,8 +103,8 @@ mod struct Versions<P> {
     said_too_many: bool
 }
 
-impl<P: Copy> Versions<P> {
-    mod fn none_yet() -> Versions<P> = Versions {
+impl Versions where P is Copy {
+    mod fn none_yet() -> Self = Versions {
         picking: Picking::none_at_all()
         current: zeroed()
         made: List::empty()

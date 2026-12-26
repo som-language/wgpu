@@ -236,7 +236,7 @@ impl Gpu {
     /// at a time, a `Layer` given to `Material::draw`. Its pixels are read as `T` and kept as `S`, as
     /// `blank`'s are: `let lights: gpu::TextureArray<Color<Linear>> = gpu.texture_array(…)`. A shader
     /// that captures it picks a layer by number.
-    pub fn texture_array<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(
+    pub fn texture_array<T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable>(
         &mut self
         width: i32
         height: i32
@@ -251,7 +251,7 @@ impl Gpu {
 
     /// A volume `width` cells across, `height` down and `depth` deep, of one level, every cell 0: for a kernel to fill
     /// (`fill`), and shaders to sample. Its cells are read as `T` and kept as `S`, as `blank`'s are: one a kernel can write.
-    pub fn volume<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> gpu::Volume<T, S> {
+    pub fn volume<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> gpu::Volume<T, S> {
         if self.loaded + 1 > MAX_LOADED {
             @fail("too many textures")
         }
@@ -293,7 +293,7 @@ impl Gpu {
     /// A cube `size` across each side, with `levels` mipmap levels (as many as it has room for at
     /// most), empty: filled with `update_face`, or drawn to a face and level at a time with
     /// a `Face` given to `Material::draw`. Its pixels are read as `T` and kept as `S`, as `blank`'s are.
-    pub fn cube<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, size: i32, levels: i32) -> gpu::Cube<T, S> {
+    pub fn cube<T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable>(&mut self, size: i32, levels: i32) -> gpu::Cube<T, S> {
         let levels = levels.clamp(1, mip_count(size, size) as i32)
         let id = self.make_layers(size, size, 6, levels, format_of(T::channels(), S::kind() else gpu::Stored::Byte), true)
         gpu::Cube { id, size, levels }
@@ -375,7 +375,7 @@ impl Gpu {
     }
 
     /// Fills layer `layer` of `array` with `picture`, as big as it is, and the levels after with ever smaller ones, as `load` does: for one of colours kept as bytes.
-    pub fn load_layer<T: gpu::Texel>(&mut self, array: &gpu::TextureArray<T, gpu::Byte>, layer: i32, picture: &image::Image) {
+    pub fn load_layer<T is gpu::Texel>(&mut self, array: &gpu::TextureArray<T, gpu::Byte>, layer: i32, picture: &image::Image) {
         let fits = picture.width == array.width && picture.height == array.height
         return if array.id == 0 || layer < 0 || layer >= array.layers || !fits
         let texture = self.textures.get(array.id as usize - 1) else return
@@ -424,7 +424,7 @@ impl Gpu {
 
     /// Clears layer `layer` at `level` of `array` with the next draw to it, though it's been drawn to this
     /// frame: for a layer drawn again without a frame between, which is what a window's `frame` starts.
-    pub fn clear_layer<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, array: &gpu::TextureArray<T, S>, layer: i32, level: i32) {
+    pub fn clear_layer<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, array: &gpu::TextureArray<T, S>, layer: i32, level: i32) {
         if layer < 0 || layer >= array.layers || level < 0 || level >= array.levels {
             return
         }
@@ -435,7 +435,7 @@ impl Gpu {
     }
 
     /// Clears face `face` at `level` of `cube` with the next draw to it, as `clear_layer` does.
-    pub fn clear_face<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, cube: &gpu::Cube<T, S>, face: i32, level: i32) {
+    pub fn clear_face<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, cube: &gpu::Cube<T, S>, face: i32, level: i32) {
         if face < 0 || face >= 6 || level < 0 || level >= cube.levels {
             return
         }
@@ -577,21 +577,21 @@ impl Gpu {
     /// mipmap levels, for `sample_smooth`. Its bytes are the file's: colours as the screen shows
     /// them (sRGB), `to_linear` to light with them. Compressed (`Bc1` …) where the GPU can and the
     /// picture is a multiple of 4 across and down, else kept as bytes, read the same.
-    pub fn load<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, path: string) -> gpu::Texture<T, S>? {
+    pub fn load<T is gpu::Texel, S is gpu::Holds<T> + gpu::Loadable>(&mut self, path: string) -> gpu::Texture<T, S>? {
         let picture = image::Image::load(path) else return none
         self.texture_of(&picture)
     }
 
     /// `load`, kept as `stored` says, for a program that only finds out what a picture is when
     /// it loads it: a model's, whose file says which of its pictures are colours.
-    pub fn load_as<T: gpu::Texel>(&mut self, path: string, stored: gpu::Stored) -> gpu::Texture<T, gpu::Chosen>? {
+    pub fn load_as<T is gpu::Texel>(&mut self, path: string, stored: gpu::Stored) -> gpu::Texture<T, gpu::Chosen>? {
         let picture = image::Image::load(path) else return none
         self.texture_of_as(&picture, stored)
     }
 
     /// `picture`, already decoded, as `load` keeps one: a picture that didn't come from a file
     /// of its own, a glb's.
-    pub fn texture_of<T: gpu::Texel, S: gpu::Holds<T> + gpu::Loadable>(&mut self, picture: &image::Image) -> gpu::Texture<
+    pub fn texture_of<T is gpu::Texel, S is gpu::Holds<T> + gpu::Loadable>(&mut self, picture: &image::Image) -> gpu::Texture<
     T
     S
     > {
@@ -601,7 +601,7 @@ impl Gpu {
     }
 
     /// `texture_of`, kept as `stored` says (`load_as`).
-    pub fn texture_of_as<T: gpu::Texel>(&mut self, picture: &image::Image, stored: gpu::Stored) -> gpu::Texture<
+    pub fn texture_of_as<T is gpu::Texel>(&mut self, picture: &image::Image, stored: gpu::Stored) -> gpu::Texture<
     T
     gpu::Chosen
     > {
@@ -637,7 +637,7 @@ impl Gpu {
 
     /// A texture `width` by `height`, each pixel's colour what `pixel` gives at its column and
     /// row: `gpu.texture(64, 64, (x, y) => if (x / 8 + y / 8) % 2 == 0 { light } else { dark })`.
-    pub fn texture<F: fn(i32, i32) -> Color<Translucent>>(
+    pub fn texture<F is fn(i32, i32) -> Color<Translucent>>(
         &mut self
         width: i32
         height: i32

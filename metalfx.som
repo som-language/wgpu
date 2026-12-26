@@ -60,11 +60,11 @@ pub struct Upscaling {
     struct ObjC { class: Named, selector: Named, send: *, push: Pool, pop: Drain }
 
     impl ObjC {
-        fn new() -> ObjC? {
+        fn new() -> Self? {
             let library = dlopen("/usr/lib/libobjc.A.dylib".c_str, 1)
             let there = dlopen("/System/Library/Frameworks/MetalFX.framework/MetalFX".c_str, 1)
             return none if library == mem::null() || there == mem::null()
-            ObjC {
+            Self {
                 class: dlsym(library, "objc_getClass".c_str) as Named
                 selector: dlsym(library, "sel_registerName".c_str) as Named
                 send: dlsym(library, "objc_msgSend".c_str)
@@ -149,7 +149,7 @@ pub struct Upscaling {
     }
 
     impl MetalFx {
-        pub fn new() -> MetalFx = MetalFx {
+        pub fn new() -> Self = Self {
             looked: false
             objc: none
             work: Work {
@@ -284,7 +284,7 @@ pub struct Upscaling {
     pub struct MetalFx {}
 
     impl MetalFx {
-        pub fn new() -> MetalFx = MetalFx {}
+        pub fn new() -> Self = Self {}
         pub fn there(&mut self, _gpu: &Gpu) -> bool = false
         pub fn upscale(
             &mut self

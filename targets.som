@@ -9,7 +9,7 @@ impl Gpu {
     /// shader to read once it's drawn: `let light: gpu::Texture<Color<Linear>> = gpu.blank(w, h)`,
     /// or `gpu::Texture<f32, gpu::Byte>` for a mask. Kept as its type says, not compressed.
     /// Cleared, to transparent black and the farthest depth, by the first draw to it each frame.
-    pub fn blank<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> gpu::Texture<
+    pub fn blank<T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable>(&mut self, width: i32, height: i32) -> gpu::Texture<
     T
     S
     > {
@@ -18,7 +18,7 @@ impl Gpu {
 
     /// A `blank` texture drawn with 4 samples to a pixel, so the edges of triangles are smooth,
     /// and resolved to one when it's read.
-    pub fn blank_multisampled<T: gpu::Texel, S: gpu::Holds<T> + gpu::Drawable>(
+    pub fn blank_multisampled<T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable>(
         &mut self
         width: i32
         height: i32
@@ -27,7 +27,7 @@ impl Gpu {
     }
 
     /// A texture to draw to, `samples` to a pixel, of `format`.
-    mod fn drawable<T: gpu::Texel, S: gpu::Holds<T>>(
+    mod fn drawable<T is gpu::Texel, S is gpu::Holds<T>>(
         &mut self
         width: i32
         height: i32
@@ -102,7 +102,7 @@ impl Gpu {
     /// Makes `texture` `width` × `height`, what was in it gone: for one the size of the window,
     /// when it's resized. It keeps its place, so kernels and shaders reading it read the new.
     /// Only one made by `blank`.
-    pub fn resize<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) {
+    pub fn resize<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) {
         let old = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
         return if at >= MAX_LOADED
@@ -131,20 +131,20 @@ impl Gpu {
 
     /// Makes `texture` the size of the window, if it isn't, and says whether it had to (what was
     /// in it is gone).
-    pub fn fit<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>) -> bool {
+    pub fn fit<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>) -> bool {
         let (_, _, width, height) = self.area()
         self.fit_texture(texture, width as i32, height as i32)
     }
 
     /// Like `fit`, a pixel for each point rather than each screen pixel, and `render_scale` of that.
-    pub fn fit_points<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>) -> bool {
+    pub fn fit_points<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>) -> bool {
         let (_, _, w, h) = self.area()
         let width = (w as f32 / self.scale * self.render_scale).max(1.0) as i32
         let height = (h as f32 / self.scale * self.render_scale).max(1.0) as i32
         self.fit_texture(texture, width, height)
     }
 
-    mod fn fit_texture<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) -> bool {
+    mod fn fit_texture<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) -> bool {
         return false if texture.width == width && texture.height == height
         self.resize(texture, width, height)
         true
@@ -163,7 +163,7 @@ impl Gpu {
 
     /// Makes the next draw to `texture` clear it, though it's been drawn to this frame: for one
     /// drawn again without a frame between, which is what a window's `frame` starts.
-    pub fn clear<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &gpu::Texture<T, S>) {
+    pub fn clear<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &gpu::Texture<T, S>) {
         for d in self.drawables.as_slice_mut() if d.id == texture.id {
             d.stamp = 0
         }
@@ -192,7 +192,7 @@ impl Gpu {
 
     /// The spare of texture `texture` (`Drawable::spare`): made the first time, and again where
     /// what it was is given back, whose the texture is.
-    mod fn spare_of<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, texture: &gpu::Texture<T, S>) -> gpu::Texture<T, S> {
+    mod fn spare_of<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &gpu::Texture<T, S>) -> gpu::Texture<T, S> {
         let d = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
         let spare_at = (d.spare as usize) -% 1
@@ -212,7 +212,7 @@ impl Gpu {
 
     /// Swaps what `a` and `b` hold, two textures of one size `blank` made: each `id` keeps its place, and has what the other's had. So every copy of
     /// either's handle has what's in it now, and a picture made into one and wanted in the other is handed over, not copied, a pass over every pixel.
-    pub fn swap<T: gpu::Texel, S: gpu::Holds<T>>(&mut self, a: &gpu::Texture<T, S>, b: &gpu::Texture<T, S>) {
+    pub fn swap<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, a: &gpu::Texture<T, S>, b: &gpu::Texture<T, S>) {
         if a.width != b.width || a.height != b.height { @fail("only textures of one size are swapped") }
         self.swap_ids(a.id, b.id)
     }
@@ -387,7 +387,7 @@ impl Texel for Vector<4, i32> {
     fn kind(&self) -> u32 = 2
 }
 
-impl Texel for Color {
+impl Texel for Color<Opaque> {
     fn format(&self) -> WGPUTextureFormat = WGPUTextureFormat::RGBA32Float
     fn channels(&self) -> usize = 3
     fn kind(&self) -> u32 = 0
@@ -673,7 +673,7 @@ impl Gpu {
                 binding: entries.len as u32
                 visibility: WGPUShaderStage::Compute
                 buffer: WGPUBufferBindingLayout {
-                    type_: WGPUBufferBindingType::Storage
+                    type: WGPUBufferBindingType::Storage
                     ..WGPUBufferBindingLayout::INIT
                 }
                 ..WGPUBindGroupLayoutEntry::INIT

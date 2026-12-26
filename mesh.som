@@ -27,7 +27,7 @@ impl Attribute for u32 {
 }
 
 /// A colour, as the vector of channels it's made like.
-impl Attribute for Color {
+impl Attribute for Color<Opaque> {
     fn format(&self) -> WGPUVertexFormat = WGPUVertexFormat::Float32x3
     fn bytes(&self) -> u64 = 12
 }
@@ -85,7 +85,7 @@ pub struct Mesh<T> {
     live: *u64
 }
 
-impl<T> Drop for Mesh<T> {
+impl Drop for Mesh {
     fn drop(&mut self) {
         let tally = self.live.many(MAX_OWNERS)
         let cell = tally.at_mut((self.owner as usize).min(MAX_OWNERS - 1))

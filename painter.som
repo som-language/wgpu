@@ -57,7 +57,7 @@ pub struct Painter {
 
 impl Painter {
     /// Loads the font.
-    pub fn new(gpu: &mut Gpu) -> Painter {
+    pub fn new(gpu: &mut Gpu) -> Self {
         let width = GLYPHS * GLYPH_W
         let mut pixels: [u32; GLYPHS * GLYPH_W * GLYPH_H] = zeroed()
         for code in 0..GLYPHS {
@@ -69,7 +69,7 @@ impl Painter {
             }
         }
         let font = gpu.load_texture(width as i32, GLYPH_H as i32, &pixels as *)
-        Painter { shader: Shader::fragment(painted), font }
+        Self { shader: Shader::fragment(painted), font }
     }
 
     fn shape(&mut self, gpu: &mut Gpu, x: f32, y: f32, width: f32, height: f32, kind: i32, colour: Color<Translucent>) {

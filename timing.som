@@ -26,7 +26,7 @@ impl Gpu {
         }
         if self.timestamps_taken == 0 {
             let q = WGPUQuerySetDescriptor {
-                type_: WGPUQueryType::Timestamp
+                type: WGPUQueryType::Timestamp
                 count: TIMESTAMPS
                 ..WGPUQuerySetDescriptor::INIT
             }
@@ -59,7 +59,7 @@ mod struct DrawTimer {
 impl Copy for DrawTimer {}
 
 impl DrawTimer {
-    mod fn off() -> DrawTimer = DrawTimer {
+    mod fn off() -> Self = Self {
         made: false
         queries: zeroed()
         first: 0
@@ -70,14 +70,14 @@ impl DrawTimer {
     }
 
     /// One for `gpu`, if it can say how long its work takes; else none.
-    mod fn on(gpu: &mut Gpu) -> DrawTimer {
-        let first = gpu.take_timestamps(3) else return DrawTimer::off()
+    mod fn on(gpu: &mut Gpu) -> Self {
+        let first = gpu.take_timestamps(3) else return Self::off()
         let resolved = WGPUBufferDescriptor {
             size: 24
             usage: WGPUBufferUsage::QueryResolve | WGPUBufferUsage::CopySrc
             ..WGPUBufferDescriptor::INIT
         }
-        DrawTimer {
+        Self {
             made: true
             queries: gpu.timestamps
             first
@@ -140,7 +140,7 @@ mod struct Timer {
 impl Copy for Timer {}
 
 impl Timer {
-    mod fn off() -> Timer = Timer {
+    mod fn off() -> Self = Self {
         made: false
         queries: zeroed()
         first: 0
@@ -150,14 +150,14 @@ impl Timer {
     }
 
     /// One for `gpu`, if it can say how long its work takes; else none.
-    mod fn on(gpu: &mut Gpu) -> Timer {
-        let first = gpu.take_timestamps(2) else return Timer::off()
+    mod fn on(gpu: &mut Gpu) -> Self {
+        let first = gpu.take_timestamps(2) else return Self::off()
         let resolved = WGPUBufferDescriptor {
             size: 16
             usage: WGPUBufferUsage::QueryResolve | WGPUBufferUsage::CopySrc
             ..WGPUBufferDescriptor::INIT
         }
-        Timer {
+        Self {
             made: true
             queries: gpu.timestamps
             first
@@ -221,10 +221,10 @@ pub struct Span {
 }
 
 impl Span {
-    pub fn new() -> Span = Span { timer: Timer::off(), used: false, outer: false }
+    pub fn new() -> Self = Self { timer: Timer::off(), used: false, outer: false }
 
     /// A span for `SOM_PASS_TIMES=1` (`Gpu::is_timing_whole`): the one that is timed, from `begin` to `end`, round whatever has timers of its own.
-    pub fn outer() -> Span = Span { timer: Timer::off(), used: false, outer: true }
+    pub fn outer() -> Self = Self { timer: Timer::off(), used: false, outer: true }
 
     /// Its timer, made the first time where the GPU can time what's asked: a stretch of passes
     /// takes timestamps written between them, which not every GPU can (`gpu.spans`).
@@ -274,19 +274,19 @@ impl Span {
 
     /// `gpu.fill(items, kernel)`, timed.
     @contract kernel(i) => i < items.len, "a position in it"
-    pub fn fill<T, F: fn(usize) -> T>(&mut self, gpu: &mut Gpu, items: &mut gpu::Buffer<T>, kernel: F) {
+    pub fn fill<T, F is fn(usize) -> T>(&mut self, gpu: &mut Gpu, items: &mut gpu::Buffer<T>, kernel: F) {
         self.ready(gpu, false)
         gpu.run(&mut self.timer, items.id, items.len, 0, kernel)
     }
 
     /// `gpu.fill(image, kernel)`, timed.
-    pub fn fill<T, F: fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, kernel: F) {
+    pub fn fill<T, F is fn(Vec2i) -> T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, kernel: F) {
         self.ready(gpu, false)
         gpu.run(&mut self.timer, image.id, image.len, image.width, kernel)
     }
 
     /// `gpu.fill(texture, kernel)`, timed.
-    pub fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i) -> T>(
+    pub fn fill<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i) -> T>(
         &mut self
         gpu: &mut Gpu
         texture: &mut gpu::Texture<T, S>
@@ -298,11 +298,11 @@ impl Span {
 
     /// `gpu.fill_both(first, second, kernel)`, timed.
     pub fn fill_both<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    F: fn(Vec2i) -> (T, U)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    F is fn(Vec2i) -> (T, U)
     >(&mut self, gpu: &mut Gpu, first: &mut gpu::Texture<T, S>, second: &mut gpu::Texture<U, R>, kernel: F) {
         self.ready(gpu, false)
         gpu.fill_both_textures(&mut self.timer, first, second, kernel)
@@ -310,13 +310,13 @@ impl Span {
 
     /// `gpu.fill_three(first, second, third, kernel)`, timed.
     pub fn fill_three<
-    T: gpu::Texel
-    S: gpu::Holds<T> + gpu::Writable<T>
-    U: gpu::Texel
-    R: gpu::Holds<U> + gpu::Writable<U>
-    V: gpu::Texel
-    Q: gpu::Holds<V> + gpu::Writable<V>
-    F: fn(Vec2i) -> (T, U, V)
+    T is gpu::Texel
+    S is gpu::Holds<T> + gpu::Writable<T>
+    U is gpu::Texel
+    R is gpu::Holds<U> + gpu::Writable<U>
+    V is gpu::Texel
+    Q is gpu::Holds<V> + gpu::Writable<V>
+    F is fn(Vec2i) -> (T, U, V)
     >(
         &mut self
         gpu: &mut Gpu
@@ -330,7 +330,7 @@ impl Span {
     }
 
     /// `gpu.fill(volume, kernel)`, timed.
-    pub fn fill<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec3i) -> T>(
+    pub fn fill<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec3i) -> T>(
         &mut self
         gpu: &mut Gpu
         volume: &mut gpu::Volume<T, S>
@@ -341,7 +341,7 @@ impl Span {
     }
 
     /// `gpu.update(texture, kernel)`, timed: the kernel, not the copy back.
-    pub fn update<T: gpu::Texel, S: gpu::Holds<T> + gpu::Writable<T>, F: fn(Vec2i, T) -> T>(
+    pub fn update<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>, F is fn(Vec2i, T) -> T>(
         &mut self
         gpu: &mut Gpu
         texture: &mut gpu::Texture<T, S>
@@ -353,20 +353,20 @@ impl Span {
 
     /// `gpu.update(items, kernel)`, timed.
     @contract kernel(i, item) => i < items.len, "a position in it"
-    pub fn update<T, F: fn(usize, T) -> T>(&mut self, gpu: &mut Gpu, items: &mut gpu::Buffer<T>, kernel: F) {
+    pub fn update<T, F is fn(usize, T) -> T>(&mut self, gpu: &mut Gpu, items: &mut gpu::Buffer<T>, kernel: F) {
         self.ready(gpu, false)
         gpu.run(&mut self.timer, items.id, items.len, 0, kernel)
     }
 
     /// `gpu.update(image, kernel)`, timed.
-    pub fn update<T, F: fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, kernel: F) {
+    pub fn update<T, F is fn(Vec2i, T) -> T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, kernel: F) {
         self.ready(gpu, false)
         gpu.run(&mut self.timer, image.id, image.len, image.width, kernel)
     }
 
     /// `gpu.each(count, kernel)`, timed.
     @contract kernel(i) => i < count, "one of the runs"
-    pub fn each<F: fn(usize)>(&mut self, gpu: &mut Gpu, count: usize, kernel: F) {
+    pub fn each<F is fn(usize)>(&mut self, gpu: &mut Gpu, count: usize, kernel: F) {
         self.ready(gpu, false)
         gpu.run_each(&mut self.timer, count, kernel)
     }

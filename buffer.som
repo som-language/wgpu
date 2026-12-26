@@ -21,7 +21,7 @@ impl<T> Room for gpu::Atomic<T> {
 
 /// A struct of buffers and atomics marked `@Room`: each field made as its type is.
 @for T in @Room {
-    impl Room for T where T: @fields Room {
+    impl Room for T where T is @fields Room {
         fn room(gpu: &mut Gpu, len: usize) -> T = T { @for f in T { f: Room::room(gpu, len), } }
     }
 }
@@ -46,7 +46,7 @@ impl<T> Clear for gpu::Atomic<T> {
 
 /// A struct of buffers and atomics marked `@Clear`: each field.
 @for T in @Clear {
-    impl Clear for T where T: @fields Clear {
+    impl Clear for T where T is @fields Clear {
         fn clear(&mut self, gpu: &mut Gpu) {
             @for f in T {
                 self.f.clear(gpu)
@@ -58,7 +58,7 @@ impl<T> Clear for gpu::Atomic<T> {
 impl Gpu {
     /// `items` on both sides: as they are on the CPU, and a buffer on the GPU they're sent
     /// to before what's drawn with them, whenever they've changed.
-    pub fn synced<T: Copy, N: usize>(&mut self, items: [T; N]) -> gpu::Synced<T, N> {
+    pub fn synced<T is Copy, N: usize>(&mut self, items: [T; N]) -> gpu::Synced<T, N> {
         let id = self.storage((N * size_of<T>()) as u64)
         gpu::Synced::new(id, items)
     }
@@ -92,13 +92,13 @@ impl Gpu {
     }
 
     /// Makes every item of `what` 0 again: an `Atomic` or a `Buffer`, or a struct of them.
-    pub fn clear<T: Clear>(&mut self, what: &mut T) {
+    pub fn clear<T is Clear>(&mut self, what: &mut T) {
         what.clear(self)
     }
 
     /// Room for `len` items of each of what a `T` is made of: a `Buffer` or an `Atomic`, or a
     /// struct of them, every item 0. `let cells: Cells = gpu.room(count);`
-    pub fn room<T: Room>(&mut self, len: usize) -> T = Room::room(self, len)
+    pub fn room<T is Room>(&mut self, len: usize) -> T = Room::room(self, len)
 
     /// Makes every byte of storage buffer `id` 0. Between kernels by one more of them, in the same pass: clearing it any other
     /// way ends the pass, and costs far more than the clearing.
@@ -143,7 +143,7 @@ impl Gpu {
     }
 
     /// The same, of a history of textures.
-    pub fn step<T: gpu::Texel, S: gpu::Holds<T>>(
+    pub fn step<T is gpu::Texel, S is gpu::Holds<T>>(
         &mut self
         history: &mut gpu::History<gpu::Texture<T, S>>
         frame: u32
@@ -152,7 +152,7 @@ impl Gpu {
     }
 
     /// The same, its textures `width` by `height`: a history at another size than the picture's.
-    pub fn step<T: gpu::Texel, S: gpu::Holds<T>>(
+    pub fn step<T is gpu::Texel, S is gpu::Holds<T>>(
         &mut self
         history: &mut gpu::History<gpu::Texture<T, S>>
         frame: u32
