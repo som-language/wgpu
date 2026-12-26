@@ -1,2 +1,2 @@
 # the commit each git package is fetched at: `som package update` fetches them anew
-github.com/som-language/image v0.1.0 29f92f0af8e2a0bba925f31f82423a64492d0494 image
+github.com/som-language/image v0.2.0 639c43febe91150bcd1fe75c92b3b329adb88645 image
