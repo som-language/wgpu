@@ -76,16 +76,15 @@ impl Target for gpu::DepthMap {
 }
 
 /// A struct of `Target`s marked `@Targets`.
+@attribute(Struct | Enum)
 pub trait Targets {
     pub fn made(gpu: &mut Gpu, width: i32, height: i32) -> Self
     pub fn fitted(&mut self, gpu: &mut Gpu, width: i32, height: i32) -> bool
     pub fn parts(&self) -> Array<Part, MOST_PARTS>
 }
 
-pub attribute Targets
-
 /// A struct of targets marked `@Targets`: each field made, made the size, and given to a draw as its type is.
-@for T in @attribute(Targets) {
+@for T in @Targets {
     impl Targets for T where T: @fields Target {
         fn made(gpu: &mut Gpu, width: i32, height: i32) -> T = T {
             @for f in T { f: Target::made(gpu, width, height), }

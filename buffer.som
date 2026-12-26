@@ -6,6 +6,7 @@ use som::gpu
 /// A window drawn to by the GPU, through WebGPU.
 /// What `gpu.room(len)` makes: a `Buffer` or an `Atomic` of `len` items, or a struct of
 /// them, each its own.
+@attribute(Struct | Enum)
 pub trait Room {
     fn room(gpu: &mut Gpu, len: usize) -> Self
 }
@@ -18,16 +19,15 @@ impl<T> Room for gpu::Atomic<T> {
     fn room(gpu: &mut Gpu, len: usize) -> gpu::Atomic<T> = gpu.atomics(len)
 }
 
-pub attribute Room
-
 /// A struct of buffers and atomics marked `@Room`: each field made as its type is.
-@for T in @attribute(Room) {
+@for T in @Room {
     impl Room for T where T: @fields Room {
         fn room(gpu: &mut Gpu, len: usize) -> T = T { @for f in T { f: Room::room(gpu, len), } }
     }
 }
 
 /// What `gpu.clear(&mut what)` makes 0 again: a `Buffer` or an `Atomic`, or a struct of them.
+@attribute(Struct | Enum)
 pub trait Clear {
     pub fn clear(&mut self, gpu: &mut Gpu)
 }
@@ -44,10 +44,8 @@ impl<T> Clear for gpu::Atomic<T> {
     }
 }
 
-pub attribute Clear
-
 /// A struct of buffers and atomics marked `@Clear`: each field.
-@for T in @attribute(Clear) {
+@for T in @Clear {
     impl Clear for T where T: @fields Clear {
         fn clear(&mut self, gpu: &mut Gpu) {
             @for f in T {
