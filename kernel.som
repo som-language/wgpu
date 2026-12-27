@@ -289,7 +289,7 @@ impl Gpu {
     pub fn each_counted<F is fn(usize)>(&mut self, count: &Counted, kernel: F) {
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&kernel, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&kernel, (i, name, value) => wgpu::pack(into, value))
         packing.align(4)
         packing.word(count.most as u32)
         let wgsl = self.kernel_source(&kernel)
@@ -323,7 +323,7 @@ impl Gpu {
             kept.pipeline = kept.versions.pick(&wanted)
             return i
         }
-        let bindings = bindings(self, packing, fills)
+        let bindings = wgpu::bindings(self, packing, fills)
         let mut versions: Versions<WGPUComputePipelineImpl> = Versions::none_yet()
         versions.picking = Picking::of(Share::share(&wgsl))
         let first = versions.picking.version(packing)
@@ -351,8 +351,8 @@ fn kernel_beside(recipe: KernelRecipe) -> Made<WGPUComputePipelineImpl> = recipe
 
 impl KernelRecipe {
     fn of(device: WGPUDeviceImpl, bindings: &Bindings, wgsl: string, version: Version, picking: Picking) -> Self {
-        wgpu_device_add_ref(device)
-        wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
+        wgpu_native::wgpu_device_add_ref(device)
+        wgpu_native::wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
         Self { device, layout: bindings.pipeline_layout, wgsl, version, picking }
     }
 
@@ -360,20 +360,20 @@ impl KernelRecipe {
     fn made(self) -> Made<WGPUComputePipelineImpl> {
         let constants = self.version.constants(&self.picking, &self.picking)
         let d = WGPUComputePipelineDescriptor {
-            label: label(self.wgsl.c_str)
+            label: wgpu::label(self.wgsl.c_str)
             layout: self.layout
             compute: WGPUComputeState {
-                module: shader_module(self.device, self.wgsl)
-                entry_point: view("cs_main")
+                module: wgpu::shader_module(self.device, self.wgsl)
+                entry_point: wgpu::view("cs_main")
                 constant_count: constants.len
                 constants: constants.as_ptr() as *
                 ..WGPUComputeState::INIT
             }
             ..WGPUComputePipelineDescriptor::INIT
         }
-        let pipeline = wgpu_device_create_compute_pipeline(self.device, &d)
-        wgpu_pipeline_layout_release(self.layout)
-        wgpu_device_release(self.device)
+        let pipeline = wgpu_native::wgpu_device_create_compute_pipeline(self.device, &d)
+        wgpu_native::wgpu_pipeline_layout_release(self.layout)
+        wgpu_native::wgpu_device_release(self.device)
         Made { version: self.version, pipeline }
     }
 }
@@ -385,12 +385,12 @@ impl Gpu {
     mod fn run<F>(&mut self, timer: &mut Timer, id: u32, len: usize, width: usize, kernel: F) {
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&kernel, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&kernel, (i, name, value) => wgpu::pack(into, value))
         if width > 0 {
             packing.align(4)
             packing.word(width as u32)
         }
-        not_read_while_filled(&packing, id)
+        wgpu::not_read_while_filled(&packing, id)
         let wgsl = self.kernel_source(&kernel)
         self.dispatch(timer, wgsl, &packing, id, len, 0)
     }
@@ -399,7 +399,7 @@ impl Gpu {
     mod fn run_each<F>(&mut self, timer: &mut Timer, count: usize, kernel: F) {
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&kernel, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&kernel, (i, name, value) => wgpu::pack(into, value))
         packing.align(4)
         packing.word(count as u32)
         let wgsl = self.kernel_source(&kernel)
@@ -430,35 +430,35 @@ impl Gpu {
         if !timer.made {
             let pass = self.compute_pass_of(wgsl.c_str, len as u64, bindings.tallies)
             // Named in a GPU debugger by where its kernel is written, as its WGSL's first line says.
-            wgpu_compute_pass_encoder_push_debug_group(pass, label(wgsl.c_str))
-            wgpu_compute_pass_encoder_set_pipeline(pass, pipeline)
-            wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+            wgpu_native::wgpu_compute_pass_encoder_push_debug_group(pass, wgpu::label(wgsl.c_str))
+            wgpu_native::wgpu_compute_pass_encoder_set_pipeline(pass, pipeline)
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
             @if PROFILING {
-                wgpu_compute_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
+                wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
             }
             if counted != 0 {
-                wgpu_compute_pass_encoder_dispatch_workgroups_indirect(pass, self.storage_buffer(counted), 0)
-            } else { wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1) }
-            wgpu_compute_pass_encoder_pop_debug_group(pass)
+                wgpu_native::wgpu_compute_pass_encoder_dispatch_workgroups_indirect(pass, self.storage_buffer(counted), 0)
+            } else { wgpu_native::wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1) }
+            wgpu_native::wgpu_compute_pass_encoder_pop_debug_group(pass)
             return
         }
         // Timed: a pass of its own, its timestamps written at its start and end.
         let encoder = self.encoder()
         let writes = timer.writes()
         let pass_descriptor = WGPUComputePassDescriptor {
-            label: label(wgsl.c_str)
+            label: wgpu::label(wgsl.c_str)
             timestamp_writes: &writes as *
             ..WGPUComputePassDescriptor::INIT
         }
-        let pass = wgpu_command_encoder_begin_compute_pass(encoder, &pass_descriptor)
-        wgpu_compute_pass_encoder_set_pipeline(pass, pipeline)
-        wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        let pass = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &pass_descriptor)
+        wgpu_native::wgpu_compute_pass_encoder_set_pipeline(pass, pipeline)
+        wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_compute_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
         }
-        wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1)
-        wgpu_compute_pass_encoder_end(pass)
-        wgpu_compute_pass_encoder_release(pass)
+        wgpu_native::wgpu_compute_pass_encoder_dispatch_workgroups(pass, across, down, 1)
+        wgpu_native::wgpu_compute_pass_encoder_end(pass)
+        wgpu_native::wgpu_compute_pass_encoder_release(pass)
         timer.read_back(self, encoder)
     }
 }

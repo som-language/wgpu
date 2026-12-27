@@ -34,7 +34,7 @@ impl Gpu {
     )
 
     fn load_levels(&mut self, width: i32, height: i32, pixels: *, mipmapped: bool) -> gpu::Texture {
-        if self.loaded >= MAX_LOADED {
+        if self.loaded >= wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         let levels = if mipmapped { mip_count(width, height) } else { 1 }
@@ -47,8 +47,8 @@ impl Gpu {
             mip_level_count: levels
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &d)
-        self.hold(MEMORY_TEXTURES, if levels > 1 { (width as u64) * (height as u64) * 16 / 3 } else {
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &d)
+        self.hold(wgpu::MEMORY_TEXTURES, if levels > 1 { (width as u64) * (height as u64) * 16 / 3 } else {
             (width as u64) * (height as u64) * 4
         })
         // After what's recorded is sent: the texture written then.
@@ -56,7 +56,7 @@ impl Gpu {
         self.write_levels(texture, 0, levels, width, height, pixels)
         let at = self.loaded
         self.textures[at] = texture
-        self.views[at] = wgpu_texture_create_view(texture, &WHOLE_TEXTURE)
+        self.views[at] = wgpu_native::wgpu_texture_create_view(texture, &wgpu::WHOLE_TEXTURE)
         self.texture_owner[at] = self.owner
         self.texture_freed[at] = false
         self.loaded = at + 1
@@ -66,7 +66,7 @@ impl Gpu {
     /// `blocks` (`image::encode`) as a texture, each level written as it is: the picture a quarter to an eighth of the memory, read by `sample` and `sample_smooth` as any is.
     /// Only where `compressed`.
     fn load_texture_blocks(&mut self, blocks: &image::Blocks) -> gpu::Texture {
-        if self.loaded >= MAX_LOADED {
+        if self.loaded >= wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         let format = if blocks.format == image::BC5 {
@@ -85,7 +85,7 @@ impl Gpu {
             mip_level_count: blocks.levels.len as u32
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &d)
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &d)
         // After what's recorded is sent: the texture written then.
         self.send()
         let each = image::block_bytes(blocks.format)
@@ -109,16 +109,16 @@ impl Gpu {
                 rows_per_image: bh as u32
                 ..WGPUTexelCopyBufferLayout::INIT
             }
-            wgpu_queue_write_texture(self.queue, &to, level.as_slice() as *, level.len, &layout, &extent)
+            wgpu_native::wgpu_queue_write_texture(self.queue, &to, level.as_slice() as *, level.len, &layout, &extent)
             @if PROFILING { som::profile::sent("textures", level.len) }
             held += level.len as u64
             across = (across / 2).max(1)
             down = (down / 2).max(1)
         }
-        self.hold(MEMORY_TEXTURES, held)
+        self.hold(wgpu::MEMORY_TEXTURES, held)
         let at = self.loaded
         self.textures[at] = texture
-        self.views[at] = wgpu_texture_create_view(texture, &WHOLE_TEXTURE)
+        self.views[at] = wgpu_native::wgpu_texture_create_view(texture, &wgpu::WHOLE_TEXTURE)
         self.texture_owner[at] = self.owner
         self.texture_freed[at] = false
         self.loaded = at + 1
@@ -148,7 +148,7 @@ impl Gpu {
         let layers = layers.max(1)
         // The map as a whole and each of its layers take a place among the textures: the map's,
         // then its layers' views, from the one after.
-        if self.loaded + 1 + layers as usize > MAX_LOADED {
+        if self.loaded + 1 + layers as usize > wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         let at = self.loaded
@@ -168,8 +168,8 @@ impl Gpu {
             sample_count: 1
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &descriptor)
-        self.hold(MEMORY_DEPTH, (width as u64) * (height as u64) * (layers as u64) * 4)
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &descriptor)
+        self.hold(wgpu::MEMORY_DEPTH, (width as u64) * (height as u64) * (layers as u64) * 4)
         let whole = WGPUTextureViewDescriptor {
             dimension: WGPUTextureViewDimension::_2DArray
             base_array_layer: 0
@@ -177,7 +177,7 @@ impl Gpu {
             aspect: WGPUTextureAspect::DepthOnly
             ..WGPUTextureViewDescriptor::INIT
         }
-        self.keep_slot(at, texture, wgpu_texture_create_view(texture, &whole))
+        self.keep_slot(at, texture, wgpu_native::wgpu_texture_create_view(texture, &whole))
         for layer in 0..layers as usize {
             let one = WGPUTextureViewDescriptor {
                 dimension: WGPUTextureViewDimension::_2D
@@ -186,7 +186,7 @@ impl Gpu {
                 aspect: WGPUTextureAspect::DepthOnly
                 ..WGPUTextureViewDescriptor::INIT
             }
-            let view = wgpu_texture_create_view(texture, &one)
+            let view = wgpu_native::wgpu_texture_create_view(texture, &one)
             self.keep_layer(at + 1 + layer, view)
             // A new texture holds 0, the nearest: cleared to the farthest, which nothing drawn is.
             let encoder = self.encoder()
@@ -202,9 +202,9 @@ impl Gpu {
                 depth_stencil_attachment: &clear as *
                 ..WGPURenderPassDescriptor::INIT
             }
-            let pass = wgpu_command_encoder_begin_render_pass(encoder, &cleared)
-            wgpu_render_pass_encoder_end(pass)
-            wgpu_render_pass_encoder_release(pass)
+            let pass = wgpu_native::wgpu_command_encoder_begin_render_pass(encoder, &cleared)
+            wgpu_native::wgpu_render_pass_encoder_end(pass)
+            wgpu_native::wgpu_render_pass_encoder_release(pass)
         }
     }
 
@@ -212,18 +212,18 @@ impl Gpu {
     /// window's size. It keeps its places, so kernels and shaders reading it read the new.
     pub fn resize_depth_map(&mut self, map: &mut gpu::DepthMap, width: i32, height: i32) {
         let at = (map.id as usize) -% 1
-        return if at >= MAX_LOADED
+        return if at >= wgpu::MAX_LOADED
         // What's recorded may use what's going.
         self.send()
         let owner = self.owner
         self.owner = self.texture_owner[at]
-        self.unhold(MEMORY_DEPTH, (map.width as u64) * (map.height as u64) * (map.layers as u64) * 4)
-        wgpu_texture_view_release(self.views[at])
-        for layer in 0..map.layers as usize if at + 1 + layer < MAX_LOADED {
-            wgpu_texture_view_release(self.views[at + 1 + layer])
+        self.unhold(wgpu::MEMORY_DEPTH, (map.width as u64) * (map.height as u64) * (map.layers as u64) * 4)
+        wgpu_native::wgpu_texture_view_release(self.views[at])
+        for layer in 0..map.layers as usize if at + 1 + layer < wgpu::MAX_LOADED {
+            wgpu_native::wgpu_texture_view_release(self.views[at + 1 + layer])
         }
-        wgpu_texture_destroy(self.textures[at])
-        wgpu_texture_release(self.textures[at])
+        wgpu_native::wgpu_texture_destroy(self.textures[at])
+        wgpu_native::wgpu_texture_release(self.textures[at])
         self.make_depth_map(at, width, height, map.layers, map.reversed)
         self.owner = owner
         self.remade += 1
@@ -245,17 +245,17 @@ impl Gpu {
     ) -> gpu::TextureArray<T, S> {
         let layers = layers.max(1)
         let levels = levels.clamp(1, mip_count(width, height) as i32)
-        let id = self.make_layers(width, height, layers, levels, format_of(T::channels(), S::kind() else gpu::Stored::Byte), false)
+        let id = self.make_layers(width, height, layers, levels, wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Byte), false)
         gpu::TextureArray { id, width, height, layers, levels }
     }
 
     /// A volume `width` cells across, `height` down and `depth` deep, of one level, every cell 0: for a kernel to fill
     /// (`fill`), and shaders to sample. Its cells are read as `T` and kept as `S`, as `blank`'s are: one a kernel can write.
     pub fn volume<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> gpu::Volume<T, S> {
-        if self.loaded + 1 > MAX_LOADED {
+        if self.loaded + 1 > wgpu::MAX_LOADED {
             @fail("too many textures")
         }
-        let format = format_of(T::channels(), S::kind() else gpu::Stored::Float)
+        let format = wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Float)
         let descriptor = WGPUTextureDescriptor {
             usage: WGPUTextureUsage::TextureBinding | WGPUTextureUsage::StorageBinding | WGPUTextureUsage::CopyDst
             dimension: WGPUTextureDimension::_3D
@@ -265,8 +265,8 @@ impl Gpu {
             sample_count: 1
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &descriptor)
-        self.hold(MEMORY_TEXTURES, (width.max(1) as u64) * (height.max(1) as u64) * (depth.max(1) as u64) * format_bytes(format))
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &descriptor)
+        self.hold(wgpu::MEMORY_TEXTURES, (width.max(1) as u64) * (height.max(1) as u64) * (depth.max(1) as u64) * wgpu::format_bytes(format))
         let whole = WGPUTextureViewDescriptor {
             dimension: WGPUTextureViewDimension::_3D
             base_mip_level: 0
@@ -277,7 +277,7 @@ impl Gpu {
             ..WGPUTextureViewDescriptor::INIT
         }
         let at = self.loaded
-        self.keep_slot(at, texture, wgpu_texture_create_view(texture, &whole))
+        self.keep_slot(at, texture, wgpu_native::wgpu_texture_create_view(texture, &whole))
         self.loaded = at + 1
         let id = (at + 1) as u32
         self.volumes.push(VolumeKept { id, format })
@@ -295,7 +295,7 @@ impl Gpu {
     /// a `Face` given to `Material::draw`. Its pixels are read as `T` and kept as `S`, as `blank`'s are.
     pub fn cube<T is gpu::Texel, S is gpu::Holds<T> + gpu::Drawable>(&mut self, size: i32, levels: i32) -> gpu::Cube<T, S> {
         let levels = levels.clamp(1, mip_count(size, size) as i32)
-        let id = self.make_layers(size, size, 6, levels, format_of(T::channels(), S::kind() else gpu::Stored::Byte), true)
+        let id = self.make_layers(size, size, 6, levels, wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Byte), true)
         gpu::Cube { id, size, levels }
     }
 
@@ -312,7 +312,7 @@ impl Gpu {
         cube: bool
     ) -> u32 {
         let slots = 1 + (layers * levels) as usize
-        if self.loaded + slots > MAX_LOADED {
+        if self.loaded + slots > wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         let descriptor = WGPUTextureDescriptor {
@@ -327,10 +327,10 @@ impl Gpu {
             sample_count: 1
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &descriptor)
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &descriptor)
         self.hold(
-            MEMORY_TEXTURES
-            (width as u64) * (height as u64) * (layers as u64) * format_bytes(format) * (if levels > 1 { 4 } else {
+            wgpu::MEMORY_TEXTURES
+            (width as u64) * (height as u64) * (layers as u64) * wgpu::format_bytes(format) * (if levels > 1 { 4 } else {
                 3
             }) / 3
         )
@@ -346,7 +346,7 @@ impl Gpu {
             aspect: WGPUTextureAspect::All
             ..WGPUTextureViewDescriptor::INIT
         }
-        self.keep_slot(at, texture, wgpu_texture_create_view(texture, &whole))
+        self.keep_slot(at, texture, wgpu_native::wgpu_texture_create_view(texture, &whole))
         for level in 0..levels as usize {
             for layer in 0..layers as usize {
                 let one = WGPUTextureViewDescriptor {
@@ -358,7 +358,7 @@ impl Gpu {
                     aspect: WGPUTextureAspect::All
                     ..WGPUTextureViewDescriptor::INIT
                 }
-                self.keep_layer(at + 1 + level * layers as usize + layer, wgpu_texture_create_view(texture, &one))
+                self.keep_layer(at + 1 + level * layers as usize + layer, wgpu_native::wgpu_texture_create_view(texture, &one))
             }
         }
         self.loaded = at + slots
@@ -395,14 +395,14 @@ impl Gpu {
     /// Writes `pixels` to layer `layer`'s first level of the texture `id`.
     fn write_layer(&mut self, id: u32, layer: i32, width: i32, height: i32, pixels: &[Color<Translucent>]) {
         let at = id as usize - 1
-        if id == 0 || at >= MAX_LOADED {
+        if id == 0 || at >= wgpu::MAX_LOADED {
             return
         }
         let count = (width * height) as usize
         let mut bytes: List<u32> = List::with_capacity(count)
         for i in 0..count {
             let pixel = pixels.get(i) else Color::TRANSPARENT
-            bytes.push(rgba_bytes(pixel))
+            bytes.push(wgpu::rgba_bytes(pixel))
         }
         // After what's recorded is sent, which may draw with it: the texture changes then.
         self.send()
@@ -419,7 +419,7 @@ impl Gpu {
             rows_per_image: height as u32
             ..WGPUTexelCopyBufferLayout::INIT
         }
-        wgpu_queue_write_texture(self.queue, &to, bytes.as_slice() as *, count * 4, &layout, &size)
+        wgpu_native::wgpu_queue_write_texture(self.queue, &to, bytes.as_slice() as *, count * 4, &layout, &size)
     }
 
     /// Clears layer `layer` at `level` of `array` with the next draw to it, though it's been drawn to this
@@ -429,7 +429,7 @@ impl Gpu {
             return
         }
         let slot = array.id as usize + (level * array.layers + layer) as usize
-        if slot < MAX_LOADED {
+        if slot < wgpu::MAX_LOADED {
             self.layer_stamp[slot] = 0
         }
     }
@@ -440,7 +440,7 @@ impl Gpu {
             return
         }
         let slot = cube.id as usize + (level * 6 + face) as usize
-        if slot < MAX_LOADED {
+        if slot < wgpu::MAX_LOADED {
             self.layer_stamp[slot] = 0
         }
     }
@@ -448,7 +448,7 @@ impl Gpu {
     /// Place `at` among the textures held: a view of a layer of a texture that's held in a place before, so
     /// it has no texture of its own to release.
     fn keep_layer(&mut self, at: usize, view: WGPUTextureViewImpl) {
-        if at >= MAX_LOADED {
+        if at >= wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         self.views[at] = view
@@ -460,7 +460,7 @@ impl Gpu {
 
     /// Place `at` among the textures held: `texture`, seen as `view`.
     fn keep_slot(&mut self, at: usize, texture: WGPUTextureImpl, view: WGPUTextureViewImpl) {
-        if at >= MAX_LOADED {
+        if at >= wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         self.textures[at] = texture
@@ -478,7 +478,7 @@ impl Gpu {
             return
         }
         let slot = map.id as usize + layer as usize
-        if slot < MAX_LOADED {
+        if slot < wgpu::MAX_LOADED {
             self.layer_stamp[slot] = 0
         }
     }
@@ -515,7 +515,7 @@ impl Gpu {
             rows_per_image: height as u32
             ..WGPUTexelCopyBufferLayout::INIT
         }
-        wgpu_queue_write_texture(self.queue, &to, pixels, (width * height * 4) as usize, &layout, &size)
+        wgpu_native::wgpu_queue_write_texture(self.queue, &to, pixels, (width * height * 4) as usize, &layout, &size)
         @if PROFILING { som::profile::sent("textures", (width * height * 4) as usize) }
     }
 
@@ -555,7 +555,7 @@ impl Gpu {
             ..WGPUTexelCopyBufferLayout::INIT
         }
         let bytes = (stride * (height - 1) + width * 4) as usize
-        wgpu_queue_write_texture(self.queue, &to, pixels, bytes, &layout, &size)
+        wgpu_native::wgpu_queue_write_texture(self.queue, &to, pixels, bytes, &layout, &size)
         @if PROFILING { som::profile::sent("textures", bytes) }
     }
 
@@ -566,7 +566,7 @@ impl Gpu {
         let mut bytes: List<u32> = List::with_capacity(count)
         for i in 0..count {
             let pixel = pixels.get(i) else Color::TRANSPARENT
-            bytes.push(rgba_bytes(pixel))
+            bytes.push(wgpu::rgba_bytes(pixel))
         }
         self.load_texture(width, height, bytes.as_slice() as *)
     }
@@ -646,7 +646,7 @@ impl Gpu {
         let mut bytes: List<u32> = List::with_capacity((width * height) as usize)
         for y in 0..height {
             for x in 0..width {
-                bytes.push(rgba_bytes(pixel(x, y)))
+                bytes.push(wgpu::rgba_bytes(pixel(x, y)))
             }
         }
         self.load_texture(width, height, bytes.as_slice() as *)
@@ -654,7 +654,7 @@ impl Gpu {
 
     /// Loads `grid` onto the GPU, as `grid.texture`: a pixel per cell, its number the red.
     pub fn load_grid(&mut self, grid: &mut gpu::Grid) {
-        let mut pixels: [u32; 4096] = zeroed()
+        let mut pixels: [u32; 4096] = mem::zeroed()
         let count = (grid.width * grid.height) as usize
         if count > 4096 {
             @fail("a grid of at most 4096 cells")

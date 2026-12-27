@@ -99,7 +99,7 @@ pub struct Layered {
 }
 
 /// The format of a texture of `T`s `channels` to a pixel, kept as `S`.
-fn kept_as<T, S is gpu::Holds<T>>(channels: usize) -> WGPUTextureFormat = format_of(
+fn kept_as<T, S is gpu::Holds<T>>(channels: usize) -> WGPUTextureFormat = wgpu::format_of(
     channels
     S::kind() else gpu::Stored::Byte
 )
@@ -250,11 +250,11 @@ impl Destination<DepthOnly> for ImageDepths {
 /// What an image's items are, as what's drawn to it is packed into them: what each field is
 /// drawn to, and how many bytes an item is. A `Place` loses the image's item type.
 pub struct Items {
-    outputs: Array<Output, MOST_TARGETS>
+    outputs: Array<Output, wgpu::MOST_TARGETS>
     bytes: usize
 }
 
-fn items_of<T>() -> Items = Items { outputs: outputs_of<T>(), bytes: size_of<T>() }
+fn items_of<T>() -> Items = Items { outputs: wgpu::outputs_of<T>(), bytes: mem::size_of<T>() }
 
 /// A texture a material draws to.
 @Copy
@@ -275,7 +275,7 @@ struct Recipe {
     fragment: string
     picking: Picking
     version: Version
-    targets: Array<DrawnTo, MOST_TARGETS>
+    targets: Array<DrawnTo, wgpu::MOST_TARGETS>
     /// How what it draws to its first target meets what's there.
     blend: WGPUBlendState?
     depth_only: bool
@@ -317,9 +317,9 @@ pub struct Material<A, U, K> {
     /// is, how many bytes the image's items are, and the WGSL that packs the textures drawn to
     /// into them. Worked out the first time it's drawn to one (`as_image`).
     to_image: bool
-    outputs: Array<Output, MOST_TARGETS>
+    outputs: Array<Output, wgpu::MOST_TARGETS>
     /// The formats of the last textures of a struct of targets that it gives no field for (`as_targets`): left as they are, nothing written to them.
-    unwritten: Array<Output, MOST_TARGETS>
+    unwritten: Array<Output, wgpu::MOST_TARGETS>
     item_bytes: usize
     resolve: string
     /// Drawn with no depth test, each triangle over the ones before: `DepthTest::Off`.
@@ -359,10 +359,10 @@ impl Material<A, (), P> where A, P {
             vertex_rays: gpu::vertex_with_ray_queries(vertex)
             fragment_rays: gpu::fragment_with_ray_queries(fragment)
             loaded: false
-            pipeline: zeroed()
+            pipeline: mem::zeroed()
             versions: Versions::none_yet()
             planned: List::empty()
-            bindings: zeroed()
+            bindings: mem::zeroed()
             to_image: false
             outputs: Array::empty()
             unwritten: Array::empty()
@@ -408,10 +408,10 @@ impl Material<A, gpu::Shaders<V, F>, P> where A, S, P, V is fn(A) -> gpu::Vertex
             vertex_rays: ""
             fragment_rays: ""
             loaded: false
-            pipeline: zeroed()
+            pipeline: mem::zeroed()
             versions: Versions::none_yet()
             planned: List::empty()
-            bindings: zeroed()
+            bindings: mem::zeroed()
             to_image: false
             outputs: Array::empty()
             unwritten: Array::empty()
@@ -449,10 +449,10 @@ impl Material<A, U, P> where A, U, P {
             vertex_rays: gpu::vertex_with_ray_queries(vertex)
             fragment_rays: gpu::fragment_with_ray_queries(fragment)
             loaded: false
-            pipeline: zeroed()
+            pipeline: mem::zeroed()
             versions: Versions::none_yet()
             planned: List::empty()
-            bindings: zeroed()
+            bindings: mem::zeroed()
             to_image: false
             outputs: Array::empty()
             unwritten: Array::empty()
@@ -512,10 +512,10 @@ impl Material<A, U, DepthOnly> where A, U {
             vertex_rays: gpu::vertex_with_ray_queries(vertex)
             fragment_rays: ""
             loaded: false
-            pipeline: zeroed()
+            pipeline: mem::zeroed()
             versions: Versions::none_yet()
             planned: List::empty()
-            bindings: zeroed()
+            bindings: mem::zeroed()
             to_image: false
             outputs: Array::empty()
             unwritten: Array::empty()
@@ -628,8 +628,8 @@ impl Material {
             }
             Place::Clip(c) => self.draw_inner(gpu, mesh, uniforms, c.first, c.count, c.x, c.y, c.width, c.height, times)
             Place::Texture(id) => self.draw_target(gpu, gpu.drawable_of(id), mesh, uniforms, times)
-            Place::Layer(l) => self.draw_to_layer(gpu, l, LAYERS_ID, "a texture array", mesh, uniforms, times)
-            Place::Face(f) => self.draw_to_layer(gpu, f, CUBE_ID, "a cube", mesh, uniforms, times)
+            Place::Layer(l) => self.draw_to_layer(gpu, l, wgpu::LAYERS_ID, "a texture array", mesh, uniforms, times)
+            Place::Face(f) => self.draw_to_layer(gpu, f, wgpu::CUBE_ID, "a cube", mesh, uniforms, times)
             Place::Depths(d) => self.draw_depth(gpu, &d.map, d.layer, mesh, uniforms, times)
             Place::Image(image, items) => {
                 let mut image = image
@@ -650,8 +650,8 @@ impl Material {
         let format = target.format
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
-        not_read_while_drawn_to(&packing, target.id, "a texture")
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
+        wgpu::not_read_while_drawn_to(&packing, target.id, "a texture")
         if !self.loaded {
             self.layered = true
             self.layer_format = format
@@ -673,7 +673,7 @@ impl Material {
         let many = target.samples > 1
         let attachment = WGPURenderPassColorAttachment {
             view: if many { target.multisampled } else { target.resolved }
-            resolve_target: if many { target.resolved } else { zeroed() }
+            resolve_target: if many { target.resolved } else { mem::zeroed() }
             load_op: if kept { WGPULoadOp::Load } else { WGPULoadOp::Clear }
             store_op: WGPUStoreOp::Store
             clear_value: WGPUColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
@@ -697,13 +697,13 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -711,8 +711,8 @@ impl Material {
             mesh.index_count as u64 * 4
         )
         gpu.draw_indexed(pass, mesh.index_count, 0, times)
-        wgpu_render_pass_encoder_end(pass)
-        wgpu_render_pass_encoder_release(pass)
+        wgpu_native::wgpu_render_pass_encoder_end(pass)
+        wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
 
     /// Draws to layer or face `at` of a texture array or cube, its id marked as `kind` and
@@ -749,7 +749,7 @@ impl Material {
         drawn_to: u32
         what: string
     ) {
-        if slot >= MAX_LOADED {
+        if slot >= wgpu::MAX_LOADED {
             @fail("a texture that isn't made")
         }
         if mesh.index_count == 0 || times.nothing {
@@ -757,8 +757,8 @@ impl Material {
         }
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
-        not_read_while_drawn_to(&packing, drawn_to, what)
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
+        wgpu::not_read_while_drawn_to(&packing, drawn_to, what)
         if !self.loaded {
             self.layered = true
             self.layer_format = format
@@ -786,13 +786,13 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -800,8 +800,8 @@ impl Material {
             mesh.index_count as u64 * 4
         )
         gpu.draw_indexed(pass, mesh.index_count, 0, times)
-        wgpu_render_pass_encoder_end(pass)
-        wgpu_render_pass_encoder_release(pass)
+        wgpu_native::wgpu_render_pass_encoder_end(pass)
+        wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
 
     fn draw_depth(
@@ -821,8 +821,8 @@ impl Material {
         }
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
-        not_read_while_drawn_to(&packing, DEPTH_ID | map.id, "a depth map")
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
+        wgpu::not_read_while_drawn_to(&packing, wgpu::DEPTH_ID | map.id, "a depth map")
         if !self.loaded {
             self.reversed = map.reversed
             self.load(gpu, &packing, &uniforms)
@@ -833,7 +833,7 @@ impl Material {
         let group = self.bindings.group(gpu, &packing, 0)
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let slot = map.id as usize + layer as usize
-        if slot >= MAX_LOADED {
+        if slot >= wgpu::MAX_LOADED {
             @fail("a depth map that isn't made")
         }
         let stamp = gpu.frames + 1
@@ -862,13 +862,13 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -896,7 +896,7 @@ impl Material {
         }
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
         if !self.loaded {
             self.load(gpu, &packing, &uniforms)
         }
@@ -908,7 +908,7 @@ impl Material {
             gpu.rendering
         } else {
             let encoder = gpu.encoder()
-            let attachment = frame_attachment(gpu)
+            let attachment = wgpu::frame_attachment(gpu)
             let depth = WGPURenderPassDepthStencilAttachment {
                 view: gpu.depth_view
                 depth_load_op: if gpu.depth_cleared { WGPULoadOp::Load } else { WGPULoadOp::Clear }
@@ -925,14 +925,14 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_scissor_rect(pass, x, y, width, height)
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_scissor_rect(pass, x, y, width, height)
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -948,7 +948,7 @@ impl Material {
         if self.outputs.len == 0 {
             self.outputs = items.outputs
             self.item_bytes = items.bytes
-            self.resolve = resolve_source(&self.outputs, items.bytes / 4)
+            self.resolve = wgpu::resolve_source(&self.outputs, items.bytes / 4)
             self.to_image = !self.depth_only
         } else if self.item_bytes != items.bytes {
             @fail("a material draws to images of one kind of item")
@@ -970,7 +970,7 @@ impl Material {
         self.as_image(items)
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
         if !self.loaded {
             self.load(gpu, &packing, &uniforms)
         }
@@ -1006,13 +1006,13 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -1037,7 +1037,7 @@ impl Material {
         self.as_image(items)
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
         if !self.loaded {
             self.load(gpu, &packing, &uniforms)
         }
@@ -1059,8 +1059,8 @@ impl Material {
             gpu.rendering
         } else {
             let encoder = gpu.encoder()
-            let mut attachments: Array<WGPURenderPassColorAttachment, MOST_TARGETS> = Array::empty()
-            for i in 0..MOST_TARGETS if i < target.count {
+            let mut attachments: Array<WGPURenderPassColorAttachment, wgpu::MOST_TARGETS> = Array::empty()
+            for i in 0..wgpu::MOST_TARGETS if i < target.count {
                 attachments.push(WGPURenderPassColorAttachment {
                     view: target.views[i]
                     load_op: if first {
@@ -1101,13 +1101,13 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -1120,7 +1120,7 @@ impl Material {
     /// Drawn to a struct of targets: what each field of what's drawn is, and the format of the texture it goes to, the first time; one
     /// material draws to structs of one kind of target.
     fn as_targets(&mut self, set: &Set) {
-        let mut colours: Array<Part, MOST_TARGETS> = Array::empty()
+        let mut colours: Array<Part, wgpu::MOST_TARGETS> = Array::empty()
         let mut depths = 0
         for part in set.parts.as_slice() {
             if part.depth { depths += 1 } else { colours.push(part) }
@@ -1133,7 +1133,7 @@ impl Material {
                 "a material gives a field for the first textures of a struct of targets, and none for the textures after them that it leaves as they are: it gives {set.outputs.len}, the struct has {colours.len}"
             )
         }
-        for i in 0..MOST_TARGETS if i < set.outputs.len {
+        for i in 0..wgpu::MOST_TARGETS if i < set.outputs.len {
             let given = set.outputs[i].channels
             // A colour of three numbers is written as four.
             let wanted = if given == 3 { 4 } else { given }
@@ -1144,12 +1144,12 @@ impl Material {
             }
         }
         if self.outputs.len == 0 {
-            for i in 0..MOST_TARGETS if i < set.outputs.len {
+            for i in 0..wgpu::MOST_TARGETS if i < set.outputs.len {
                 let mut output = set.outputs[i]
                 output.format = colours[i].format
                 self.outputs.push(output)
             }
-            for i in set.outputs.len..MOST_TARGETS if i < colours.len {
+            for i in set.outputs.len..wgpu::MOST_TARGETS if i < colours.len {
                 let mut output = set.outputs[0]
                 output.format = colours[i].format
                 self.unwritten.push(output)
@@ -1159,7 +1159,7 @@ impl Material {
         } else if self.item_bytes != 0 || self.outputs.len != set.outputs.len || self.outputs.len + self.unwritten.len != colours.len {
             @fail("a material draws to structs of one kind of target")
         } else {
-            for i in 0..MOST_TARGETS if i < set.outputs.len {
+            for i in 0..wgpu::MOST_TARGETS if i < set.outputs.len {
                 if self.outputs[i].format != colours[i].format {
                     @fail(
                         "a material draws to textures of one format each: field {i} of the struct isn't kept as the first was"
@@ -1177,16 +1177,16 @@ impl Material {
         self.as_targets(&set)
         let mut packing = Packing::new()
         let into = &mut packing as *
-        gpu::each_uniform(&uniforms, (i, name, value) => pack(into, value))
+        gpu::each_uniform(&uniforms, (i, name, value) => wgpu::pack(into, value))
         let mut depth_id: u32 = 0
         let mut reversed = false
         for part in set.parts.as_slice() {
             if part.depth {
                 depth_id = part.id
                 reversed = part.reversed
-                not_read_while_drawn_to(&packing, DEPTH_ID | part.id, "a depth map")
+                wgpu::not_read_while_drawn_to(&packing, wgpu::DEPTH_ID | part.id, "a depth map")
             } else {
-                not_read_while_drawn_to(&packing, part.id, "a target")
+                wgpu::not_read_while_drawn_to(&packing, part.id, "a target")
             }
         }
         if !self.loaded {
@@ -1200,12 +1200,12 @@ impl Material {
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let stamp = gpu.frames + 1
         let depth_slot = depth_id as usize
-        if depth_slot >= MAX_LOADED {
+        if depth_slot >= wgpu::MAX_LOADED {
             @fail("a depth map that isn't made")
         }
         let depths_first = gpu.layer_stamp[depth_slot] != stamp
         gpu.layer_stamp[depth_slot] = stamp
-        let mut views: Array<WGPUTextureViewImpl, MOST_TARGETS> = Array::empty()
+        let mut views: Array<WGPUTextureViewImpl, wgpu::MOST_TARGETS> = Array::empty()
         let mut first = false
         for part in set.parts.as_slice() if !part.depth {
             let target = gpu.drawable_of(part.id)
@@ -1218,7 +1218,7 @@ impl Material {
             gpu.rendering
         } else {
             let encoder = gpu.encoder()
-            let mut attachments: Array<WGPURenderPassColorAttachment, MOST_TARGETS> = Array::empty()
+            let mut attachments: Array<WGPURenderPassColorAttachment, wgpu::MOST_TARGETS> = Array::empty()
             for view in views.as_slice() {
                 attachments.push(
                     WGPURenderPassColorAttachment {
@@ -1248,7 +1248,7 @@ impl Material {
             let timed = gpu.set_timer(depth_id)
             let writes = WGPUPassTimestampWrites {
                 query_set: timed.timer.queries
-                beginning_of_pass_write_index: if timed.open { WGPU_QUERY_SET_INDEX_UNDEFINED } else {
+                beginning_of_pass_write_index: if timed.open { wgpu_native::WGPU_QUERY_SET_INDEX_UNDEFINED } else {
                     timed.timer.first
                 }
                 end_of_pass_write_index: timed.timer.first + 1
@@ -1260,13 +1260,13 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_render_pass_encoder_set_index_buffer(
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
             mesh.indices
             WGPUIndexFormat::Uint32
@@ -1281,7 +1281,7 @@ impl Material {
         for uniforms in all {
             let mut packing = Packing::new()
             let into = &mut packing as *
-            gpu::each_uniform(uniforms, (i, name, value) => pack(into, value))
+            gpu::each_uniform(uniforms, (i, name, value) => wgpu::pack(into, value))
             self.read_shaders(gpu, uniforms)
             self.planned.push(self.versions.picking.version(&packing))
         }
@@ -1318,7 +1318,7 @@ impl Material {
 
     fn load(&mut self, gpu: &mut Gpu, packing: &Packing, uniforms: &U) {
         self.read_shaders(gpu, uniforms)
-        self.bindings = bindings(gpu, packing, false)
+        self.bindings = wgpu::bindings(gpu, packing, false)
         self.loaded = true
         let first = self.versions.picking.version(packing)
         self.planned.retain(version => !version.is(&first))
@@ -1373,7 +1373,7 @@ impl Material {
 
     /// What `version` of it is made from.
     fn recipe(&self, gpu: &Gpu, version: Version) -> Recipe {
-        let mut targets: Array<DrawnTo, MOST_TARGETS> = Array::empty()
+        let mut targets: Array<DrawnTo, wgpu::MOST_TARGETS> = Array::empty()
         let mut blend: WGPUBlendState? = none
         // A target to each field drawn to an image, written as it is; else the screen, blended.
         if self.to_image {
@@ -1384,15 +1384,15 @@ impl Material {
             targets.push(DrawnTo { format: self.layer_format, written: true })
             blend = match self.blend {
                 Blend::Written => none
-                Blend::Added => ADD
-                Blend::Over => PREMULTIPLIED
+                Blend::Added => wgpu::ADD
+                Blend::Over => wgpu::PREMULTIPLIED
             }
         } else {
             targets.push(DrawnTo { format: gpu.format, written: true })
-            blend = OVER
+            blend = wgpu::OVER
         }
-        wgpu_device_add_ref(gpu.device)
-        wgpu_pipeline_layout_add_ref(self.bindings.pipeline_layout)
+        wgpu_native::wgpu_device_add_ref(gpu.device)
+        wgpu_native::wgpu_pipeline_layout_add_ref(self.bindings.pipeline_layout)
         Recipe {
             device: gpu.device
             layout: self.bindings.pipeline_layout
@@ -1423,27 +1423,29 @@ impl Material {
 impl Recipe {
     /// Made, for corners that are `A`s: what takes long.
     fn made<A>(self) -> Made<WGPURenderPipelineImpl> {
-        let vertex_module = shader_module(self.device, self.vertex)
-        let fragment_module = if self.depth_only { zeroed() } else { shader_module(self.device, self.fragment) }
+        let vertex_module = wgpu::shader_module(self.device, self.vertex)
+        let fragment_module = if self.depth_only { mem::zeroed() } else {
+            wgpu::shader_module(self.device, self.fragment)
+        }
         let vertex_constants = self.version.constants(&Picking::of(Share::share(&self.vertex)), &self.picking)
         let fragment_constants = self.version.constants(&Picking::of(Share::share(&self.fragment)), &self.picking)
 
-        let fields = attributes<A>()
+        let fields = wgpu::attributes<A>()
         let layout = WGPUVertexBufferLayout {
             step_mode: WGPUVertexStepMode::Vertex
-            array_stride: size_of<A>() as u64
+            array_stride: mem::size_of<A>() as u64
             attribute_count: fields.len
             attributes: fields.as_ptr() as *
             ..WGPUVertexBufferLayout::INIT
         }
-        let blend = self.blend else OVER
-        let blended: * = if self.blend == none { null() } else { &blend as * }
-        let mut targets: Array<WGPUColorTargetState, MOST_TARGETS> = Array::empty()
+        let blend = self.blend else wgpu::OVER
+        let blended: * = if self.blend == none { mem::null() } else { &blend as * }
+        let mut targets: Array<WGPUColorTargetState, wgpu::MOST_TARGETS> = Array::empty()
         for to, i in self.targets.as_slice() {
             targets.push(
                 WGPUColorTargetState {
                     format: to.format
-                    blend: if i == 0 { blended } else { null() }
+                    blend: if i == 0 { blended } else { mem::null() }
                     write_mask: if to.written && self.shown != Shown::Hiding { WGPUColorWriteMask::All } else {
                         WGPUColorWriteMask::None
                     }
@@ -1453,7 +1455,7 @@ impl Recipe {
         }
         let fragment = WGPUFragmentState {
             module: fragment_module
-            entry_point: view("fs_main")
+            entry_point: wgpu::view("fs_main")
             constant_count: fragment_constants.len
             constants: fragment_constants.as_ptr() as *
             target_count: targets.len
@@ -1472,22 +1474,22 @@ impl Recipe {
             depth_bias_slope_scale: self.slope_bias + behind as f32
             ..WGPUDepthStencilState::INIT
         }
-        let fragment_state: * = if self.depth_only { null() } else { &fragment as * }
-        let depth_state: * = if self.has_depth { &depth as * } else { null() }
+        let fragment_state: * = if self.depth_only { mem::null() } else { &fragment as * }
+        let depth_state: * = if self.has_depth { &depth as * } else { mem::null() }
         let multisample = WGPUMultisampleState { count: self.samples, ..WGPUMultisampleState::INIT }
         let edges = PrimitiveExtras {
-            chain: WGPUChainedStruct { next: null(), s_type: PRIMITIVE_EXTRAS as WGPUSType }
-            polygon_mode: POLYGON_LINES
+            chain: WGPUChainedStruct { next: mem::null(), s_type: wgpu::PRIMITIVE_EXTRAS as WGPUSType }
+            polygon_mode: wgpu::POLYGON_LINES
             conservative: 0
         }
         let d = WGPURenderPipelineDescriptor {
-            label: label(if self.depth_only { self.vertex.c_str } else {
+            label: wgpu::label(if self.depth_only { self.vertex.c_str } else {
                 self.fragment.c_str
             })
             layout: self.layout
             vertex: WGPUVertexState {
                 module: vertex_module
-                entry_point: view("vs_main")
+                entry_point: wgpu::view("vs_main")
                 constant_count: vertex_constants.len
                 constants: vertex_constants.as_ptr() as *
                 buffer_count: 1
@@ -1495,18 +1497,18 @@ impl Recipe {
                 ..WGPUVertexState::INIT
             }
             primitive: WGPUPrimitiveState {
-                next_in_chain: if self.shown == Shown::Edges { &edges as * } else { null() }
+                next_in_chain: if self.shown == Shown::Edges { &edges as * } else { mem::null() }
                 cull_mode: if self.culled { WGPUCullMode::Back } else { WGPUCullMode::None }
-                ..TRIANGLES
+                ..wgpu::TRIANGLES
             }
             depth_stencil: depth_state
             multisample
             fragment: fragment_state
             ..WGPURenderPipelineDescriptor::INIT
         }
-        let pipeline = wgpu_device_create_render_pipeline(self.device, &d)
-        wgpu_pipeline_layout_release(self.layout)
-        wgpu_device_release(self.device)
+        let pipeline = wgpu_native::wgpu_device_create_render_pipeline(self.device, &d)
+        wgpu_native::wgpu_pipeline_layout_release(self.layout)
+        wgpu_native::wgpu_device_release(self.device)
         Made { version: self.version, pipeline }
     }
 }

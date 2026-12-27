@@ -11,8 +11,8 @@ mod struct GpuProfile {
     resolved: WGPUBufferImpl
     /// Each pass recorded since the last `send`, by its shader's WGSL, and how many threads ran
     /// it: 0 if that isn't known.
-    shaders: [cstr; MAX_PASSES]
-    threads: [u64; MAX_PASSES]
+    shaders: [cstr; wgpu::MAX_PASSES]
+    threads: [u64; wgpu::MAX_PASSES]
     count: u32
     /// The counters of each shader recorded since the last `send`, each once however many
     /// passes it ran, and how many: what it counted is copied out of them, together, into
@@ -37,8 +37,8 @@ mod struct GpuProfile {
 /// A sending's timestamps on their way back: its passes' shaders, how many, the reading's
 /// slot (one more, 0 for none), and when it was sent, by the profiler's clock.
 struct ProfileReading {
-    shaders: [cstr; MAX_PASSES]
-    threads: [u64; MAX_PASSES]
+    shaders: [cstr; wgpu::MAX_PASSES]
+    threads: [u64; wgpu::MAX_PASSES]
     count: u32
     slot: usize
     sent: u64
@@ -56,22 +56,22 @@ impl Gpu {
             if self.timing {
                 let q = WGPUQuerySetDescriptor {
                     type: WGPUQueryType::Timestamp
-                    count: 2 * MAX_PASSES
+                    count: 2 * wgpu::MAX_PASSES
                     ..WGPUQuerySetDescriptor::INIT
                 }
-                self.profile.queries = wgpu_device_create_query_set(self.device, &q)
+                self.profile.queries = wgpu_native::wgpu_device_create_query_set(self.device, &q)
                 let resolved = WGPUBufferDescriptor {
-                    size: 16 * MAX_PASSES as u64
+                    size: 16 * wgpu::MAX_PASSES as u64
                     usage: WGPUBufferUsage::QueryResolve | WGPUBufferUsage::CopySrc
                     ..WGPUBufferDescriptor::INIT
                 }
-                self.profile.resolved = wgpu_device_create_buffer(self.device, &resolved)
+                self.profile.resolved = wgpu_native::wgpu_device_create_buffer(self.device, &resolved)
                 let tallies = WGPUBufferDescriptor {
                     size: (MAX_TALLIED * som::profile::TALLIES * 4) as u64
                     usage: WGPUBufferUsage::CopyDst | WGPUBufferUsage::CopySrc
                     ..WGPUBufferDescriptor::INIT
                 }
-                self.profile.tallies = wgpu_device_create_buffer(self.device, &tallies)
+                self.profile.tallies = wgpu_native::wgpu_device_create_buffer(self.device, &tallies)
                 self.profile.can = true
             }
         }
@@ -91,7 +91,7 @@ impl Gpu {
         if !self.profile.can {
             return false
         }
-        if self.profile.count >= MAX_PASSES {
+        if self.profile.count >= wgpu::MAX_PASSES {
             som::profile::gpu_untimed(wgsl, threads)
             return false
         }
@@ -120,7 +120,7 @@ impl Gpu {
     /// With `--profile`: the `count` passes recorded, which can't be timed, told to the profiler
     /// still, so it knows how many there were.
     fn profile_untimed(&self, count: u32) {
-        for i in 0..MAX_PASSES as usize {
+        for i in 0..wgpu::MAX_PASSES as usize {
             if i >= count as usize {
                 break
             }
@@ -149,9 +149,16 @@ impl Gpu {
         }
         // Resolved and copied out in this sending, before the next uses the queries again.
         let encoder = self.pending
-        wgpu_command_encoder_resolve_query_set(encoder, self.profile.queries, 0, 2 * count, self.profile.resolved, 0)
+        wgpu_native::wgpu_command_encoder_resolve_query_set(
+            encoder
+            self.profile.queries
+            0
+            2 * count
+            self.profile.resolved
+            0
+        )
         let at = self.start_reading(self.profile.resolved, 16 * count as usize)
-        if at >= MAX_READINGS {
+        if at >= wgpu::MAX_READINGS {
             self.profile_untimed(count)
             return
         }
@@ -163,7 +170,7 @@ impl Gpu {
         if tallied > 0 {
             for k in 0..MAX_TALLIED if k < tallied {
                 let buffer = self.profile.tally_buffers[k]
-                wgpu_command_encoder_copy_buffer_to_buffer(
+                wgpu_native::wgpu_command_encoder_copy_buffer_to_buffer(
                     encoder
                     buffer
                     0
@@ -171,10 +178,10 @@ impl Gpu {
                     (k * bytes) as u64
                     bytes as u64
                 )
-                wgpu_command_encoder_clear_buffer(encoder, buffer, 0, bytes as u64)
+                wgpu_native::wgpu_command_encoder_clear_buffer(encoder, buffer, 0, bytes as u64)
             }
             let reading = self.start_reading(self.profile.tallies, tallied * bytes)
-            if reading < MAX_READINGS {
+            if reading < wgpu::MAX_READINGS {
                 tally_slot = reading + 1
             }
         }
@@ -196,7 +203,7 @@ impl Gpu {
             // What its shaders counted, apart: it may be back before or after the timestamps.
             let tally_slot = self.profile.readings[r].tally_slot
             let count = self.profile.readings[r].tallied_count as usize
-            let mut words: [u32; MAX_TALLIED * som::profile::TALLIES] = zeroed()
+            let mut words: [u32; MAX_TALLIED * som::profile::TALLIES] = mem::zeroed()
             if tally_slot > 0
                 && self.finish_reading(tally_slot - 1, &mut words as *, count * som::profile::TALLIES * 4) {
                 self.profile.readings[r].tally_slot = 0
@@ -213,16 +220,16 @@ impl Gpu {
                 continue
             }
             let count = self.profile.readings[r].count
-            let mut ticks: [u64; 2 * MAX_PASSES] = zeroed()
+            let mut ticks: [u64; 2 * wgpu::MAX_PASSES] = mem::zeroed()
             if !self.finish_reading(slot - 1, &mut ticks as *, 16 * count as usize) {
                 continue
             }
             self.profile.readings[r].slot = 0
-            let period = wgpuQueueGetTimestampPeriod(self.queue) as f64
+            let period = wgpu::timestamp_period(self.queue) as f64
             let ns = (t: u64) => (t as f64 * period) as u64
             let first = ns(ticks[0])
             let sent = self.profile.readings[r].sent
-            for i in 0..MAX_PASSES as usize {
+            for i in 0..wgpu::MAX_PASSES as usize {
                 if i >= count as usize {
                     break
                 }

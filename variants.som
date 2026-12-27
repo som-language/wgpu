@@ -106,7 +106,7 @@ mod struct Versions<P> {
 impl Versions where P is Copy {
     mod fn none_yet() -> Self = Versions {
         picking: Picking::none_at_all()
-        current: zeroed()
+        current: mem::zeroed()
         made: List::empty()
         building: List::empty()
         loaded_in: 0
@@ -191,7 +191,7 @@ impl Versions where P is Copy {
 @const NAMES: [cstr; 17] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
 
 fn constant(which: usize, value: u32) -> WGPUConstantEntry = WGPUConstantEntry {
-    key: view(NAMES.get(which) else "0")
+    key: wgpu::view(NAMES.get(which) else "0")
     value: value as f64
     ..WGPUConstantEntry::INIT
 }

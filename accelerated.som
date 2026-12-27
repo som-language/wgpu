@@ -63,7 +63,7 @@ impl Gpu {
     /// `scene`, laid out for the GPU and copied onto it, for shaders and kernels to trace rays
     /// through: `traced.trace(ray)`. Its tree built first, `scene.build()`.
     pub fn upload(&mut self, scene: &ray::Scene) -> ray::Traced {
-        self.making = MEMORY_RAY
+        self.making = wgpu::MEMORY_RAY
         let packed = scene.packed_with_room(scene.room())
         let mut traced = ray::Traced {
             nodes: self.upload(packed.nodes.as_slice())
@@ -75,12 +75,12 @@ impl Gpu {
             accelerated: gpu::Accelerated { id: 0 }
         }
         if self.ray_queries {
-            self.accelerated.push(Structures { tlas: null(), room: 0, blases: List::empty() })
+            self.accelerated.push(Structures { tlas: mem::null(), room: 0, blases: List::empty() })
             traced.accelerated.id = self.accelerated.len as u32
             self.build_meshes(&traced, scene)
             self.place(&traced, scene)
         }
-        self.making = MEMORY_BUFFERS
+        self.making = wgpu::MEMORY_BUFFERS
         traced
     }
 
@@ -118,8 +118,8 @@ impl Gpu {
         @if !WEB {
             let at = (traced.accelerated.id - 1) as usize
             let s = self.accelerated.get_mut(at) else return
-            for blas in &s.blases if blas != null() {
-                wgpuBlasRelease(blas)
+            for blas in &s.blases if blas != mem::null() {
+                wgpu::wgpuBlasRelease(blas)
             }
             s.blases.clear()
             let mut sizes: List<BlasGeometrySize> = List::with_capacity(scene.meshes.len)
@@ -131,7 +131,7 @@ impl Gpu {
                         vertex_count: triangles * 3
                         index_format: WGPUIndexFormat::Undefined
                         index_count: 0
-                        flags: OPAQUE_GEOMETRY
+                        flags: wgpu::OPAQUE_GEOMETRY
                     }
                 )
             }
@@ -143,26 +143,26 @@ impl Gpu {
                     vertex_count: merged
                     index_format: WGPUIndexFormat::Undefined
                     index_count: 0
-                    flags: OPAQUE_GEOMETRY
+                    flags: wgpu::OPAQUE_GEOMETRY
                 }
             )
             for size in sizes.as_slice() {
                 if size.vertex_count == 0 {
-                    s.blases.push(null())
+                    s.blases.push(mem::null())
                     continue
                 }
                 let d = BlasDescriptor {
-                    next_in_chain: null()
-                    label: view("som mesh")
-                    flags: PREFER_FAST_TRACE
+                    next_in_chain: mem::null()
+                    label: wgpu::view("som mesh")
+                    flags: wgpu::PREFER_FAST_TRACE
                     geometry_count: 1
                     geometries: size as *
                 }
-                s.blases.push(wgpuDeviceCreateBlas(self.device, &d))
+                s.blases.push(wgpu::wgpuDeviceCreateBlas(self.device, &d))
             }
             // Each mesh's triangles, after the ones before's, three corners apiece.
             let triangles = self.storage_buffer(traced.triangles.id)
-            let stride = (size_of<ray::Triangle>() / 3) as u64
+            let stride = (mem::size_of<ray::Triangle>() / 3) as u64
             let mut geometries: List<BlasTriangleGeometry> = List::with_capacity(sizes.len)
             let mut entries: List<BlasBuildEntry> = List::with_capacity(sizes.len)
             let mut first: u32 = 0
@@ -175,7 +175,7 @@ impl Gpu {
                         vertex_buffer: triangles
                         first_vertex: first
                         vertex_stride: stride
-                        index_buffer: null()
+                        index_buffer: mem::null()
                         first_index: 0
                     }
                 )
@@ -186,19 +186,25 @@ impl Gpu {
                     vertex_buffer: triangles
                     first_vertex: merged_first
                     vertex_stride: stride
-                    index_buffer: null()
+                    index_buffer: mem::null()
                     first_index: 0
                 }
             )
             for i in 0..sizes.len {
                 let blas = *(s.blases.get(i) else continue)
                 let geometry = geometries.get(i) else continue
-                if blas != null() {
+                if blas != mem::null() {
                     entries.push(BlasBuildEntry { blas, geometry_count: 1, geometries: geometry as * })
                 }
             }
             let encoder = self.encoder()
-            wgpuCommandEncoderBuildAccelerationStructures(encoder, entries.len, entries.as_slice() as *, 0, null())
+            wgpu::wgpuCommandEncoderBuildAccelerationStructures(
+                encoder
+                entries.len
+                entries.as_slice() as *
+                0
+                mem::null()
+            )
         }
     }
 
@@ -210,35 +216,40 @@ impl Gpu {
             let at = (traced.accelerated.id - 1) as usize
             let s = self.accelerated.get_mut(at) else return
             let count = scene.placed.len as u32
-            if s.tlas == null() || count > s.room {
-                if s.tlas != null() {
-                    wgpuTlasRelease(s.tlas)
+            if s.tlas == mem::null() || count > s.room {
+                if s.tlas != mem::null() {
+                    wgpu::wgpuTlasRelease(s.tlas)
                 }
                 s.room = traced.room().max(scene.placed.len).max(1) as u32
                 let d = TlasDescriptor {
-                    next_in_chain: null()
-                    label: view("som scene")
-                    flags: PREFER_FAST_TRACE
+                    next_in_chain: mem::null()
+                    label: wgpu::view("som scene")
+                    flags: wgpu::PREFER_FAST_TRACE
                     max_instances: s.room
                 }
-                s.tlas = wgpuDeviceCreateTlas(self.device, &d)
+                s.tlas = wgpu::wgpuDeviceCreateTlas(self.device, &d)
                 self.remade += 1
             }
             for i in 0..s.room {
                 let placed = scene.placed.get(i as usize) else {
-                    wgpuTlasSetInstance(s.tlas, i, null(), null(), 0, 0)
+                    wgpu::wgpuTlasSetInstance(s.tlas, i, mem::null(), mem::null(), 0, 0)
                     continue
                 }
                 // The meshes merged are one instance, where the first of them is placed.
                 let mut mesh = placed.mesh as usize
                 if scene.merged.has(placed.mesh) {
                     if !scene.merged.stands_at(i) {
-                        wgpuTlasSetInstance(s.tlas, i, null(), null(), 0, 0)
+                        wgpu::wgpuTlasSetInstance(s.tlas, i, mem::null(), mem::null(), 0, 0)
                         continue
                     }
                     mesh = scene.meshes.len
                 }
-                let blas = *(s.blases.get(mesh) else { wgpuTlasSetInstance(s.tlas, i, null(), null(), 0, 0); continue })
+                let blas = *(
+                    s.blases.get(mesh) else {
+                        wgpu::wgpuTlasSetInstance(s.tlas, i, mem::null(), mem::null(), 0, 0)
+                        continue
+                    }
+                )
                 let c = placed.transform.columns
                 // The top three rows, row after row.
                 let rows: [f32; 12] = [
@@ -255,11 +266,11 @@ impl Gpu {
                     c[2].z
                     c[3].z
                 ]
-                wgpuTlasSetInstance(s.tlas, i, blas, &rows as *, i, 255)
+                wgpu::wgpuTlasSetInstance(s.tlas, i, blas, &rows as *, i, 255)
             }
             let tlas = s.tlas
             let encoder = self.encoder()
-            wgpuCommandEncoderBuildAccelerationStructures(encoder, 0, null(), 1, &tlas as *)
+            wgpu::wgpuCommandEncoderBuildAccelerationStructures(encoder, 0, mem::null(), 1, &tlas as *)
         }
     }
 

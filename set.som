@@ -7,7 +7,7 @@ use som::gpu
 
 /// How many of a struct of targets' fields there can be: a depth and a texture for each of what
 /// WebGPU draws to at once.
-pub @const MOST_PARTS: usize = MOST_TARGETS + 1
+pub @const MOST_PARTS: usize = wgpu::MOST_TARGETS + 1
 
 /// One field of a struct of targets, as a draw sees it.
 pub struct Part {
@@ -31,7 +31,7 @@ impl Copy for Part {}
 /// (`outputs_of`), to see they match.
 pub struct Set {
     mod parts: Array<Part, MOST_PARTS>
-    mod outputs: Array<Output, MOST_TARGETS>
+    mod outputs: Array<Output, wgpu::MOST_TARGETS>
 }
 
 /// A field of a struct of targets: a `gpu::Texture` drawn to, or the `gpu::DepthMap` (of one layer)
@@ -110,7 +110,7 @@ pub trait Targets {
 
 /// A struct of targets is drawn to by a material whose fragment shader gives a struct of a field for each of its textures.
 impl Destination<K> for &mut T where K, T is Targets {
-    fn place(self) -> Place = Place::Targets(Set { parts: self.parts(), outputs: outputs_of<K>() })
+    fn place(self) -> Place = Place::Targets(Set { parts: self.parts(), outputs: wgpu::outputs_of<K>() })
 }
 
 /// 0 for a texture kept as floats, 1 for unsigned whole numbers, 2 for signed ones.
@@ -123,7 +123,7 @@ fn stored_kind(stored: gpu::Stored) -> u32 = match stored {
 /// The part a texture is of a struct of targets.
 fn texture_part<T is gpu::Texel, S is gpu::Holds<T>>(texture: &gpu::Texture<T, S>) -> Part = Part {
     id: texture.id
-    format: format_of(T::channels(), S::kind() else gpu::Stored::Byte)
+    format: wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Byte)
     components: T::channels()
     kind: stored_kind(S::kind() else gpu::Stored::Byte)
     depth: false
@@ -137,7 +137,7 @@ impl Gpu {
         width: i32
         height: i32
     ) -> gpu::Texture<T, S> {
-        self.drawable(width, height, 1, format_of(T::channels(), S::kind() else gpu::Stored::Byte), true)
+        self.drawable(width, height, 1, wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Byte), true)
     }
 
     /// A struct of targets `width` by `height`: `let mut g: GBuffer = gpu.targets(w, h)`.

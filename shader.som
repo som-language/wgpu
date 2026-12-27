@@ -44,7 +44,7 @@ impl Gpu {
             kept.pipeline = kept.versions.pick(&wanted)
             return i
         }
-        let bindings = bindings(self, packing, false)
+        let bindings = wgpu::bindings(self, packing, false)
         let mut versions: Versions<WGPURenderPipelineImpl> = Versions::none_yet()
         versions.picking = Picking::of(Share::share(&wgsl))
         let first = versions.picking.version(packing)
@@ -78,8 +78,8 @@ impl ShaderRecipe {
         version: Version
         picking: Picking
     ) -> Self {
-        wgpu_device_add_ref(device)
-        wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
+        wgpu_native::wgpu_device_add_ref(device)
+        wgpu_native::wgpu_pipeline_layout_add_ref(bindings.pipeline_layout)
         Self { device, layout: bindings.pipeline_layout, format, wgsl, version, picking }
     }
 
@@ -91,7 +91,7 @@ impl ShaderRecipe {
         let target = WGPUColorTargetState { format: self.format, blend: &blend as *, ..WGPUColorTargetState::INIT }
         let fragment = WGPUFragmentState {
             module
-            entry_point: view("fs_main")
+            entry_point: wgpu::view("fs_main")
             constant_count: constants.len
             constants: constants.as_ptr() as *
             target_count: 1
@@ -101,14 +101,14 @@ impl ShaderRecipe {
         let d = WGPURenderPipelineDescriptor {
             label: label(self.wgsl.c_str)
             layout: self.layout
-            vertex: WGPUVertexState { module, entry_point: view("vs_main"), ..WGPUVertexState::INIT }
+            vertex: WGPUVertexState { module, entry_point: wgpu::view("vs_main"), ..WGPUVertexState::INIT }
             primitive: TRIANGLES
             fragment: &fragment as *
             ..WGPURenderPipelineDescriptor::INIT
         }
-        let pipeline = wgpu_device_create_render_pipeline(self.device, &d)
-        wgpu_pipeline_layout_release(self.layout)
-        wgpu_device_release(self.device)
+        let pipeline = wgpu_native::wgpu_device_create_render_pipeline(self.device, &d)
+        wgpu_native::wgpu_pipeline_layout_release(self.layout)
+        wgpu_native::wgpu_device_release(self.device)
         Made { version: self.version, pipeline }
     }
 }
@@ -142,11 +142,11 @@ mod fn shader_module(device: WGPUDeviceImpl, wgsl: string) -> WGPUShaderModuleIm
     }
     // Without the checks som's own make needless (`KEPT_CHECKS`), where wgpu-native has it.
     @if !WEB {
-        if wgpuDeviceCreateShaderModuleTrusted as * != null() {
-            return wgpuDeviceCreateShaderModuleTrusted(device, &d, KEPT_CHECKS)
+        if wgpu::wgpuDeviceCreateShaderModuleTrusted as * != mem::null() {
+            return wgpu::wgpuDeviceCreateShaderModuleTrusted(device, &d, wgpu::KEPT_CHECKS)
         }
     }
-    wgpu_device_create_shader_module(device, &d)
+    wgpu_native::wgpu_device_create_shader_module(device, &d)
 }
 
 /// Drawn over what's there by its alpha.
@@ -302,15 +302,15 @@ impl Shader {
             pass_descriptor.timestamp_writes = &writes as *
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.shader.wgsl.c_str, pixels, bindings.tallies)
-        wgpu_render_pass_encoder_set_pipeline(pass, pipeline)
-        wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         @if PROFILING {
-            wgpu_render_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
         }
-        wgpu_render_pass_encoder_set_viewport(pass, left, top, right - left, bottom - top, 0.0, 1.0)
-        wgpu_render_pass_encoder_draw(pass, 3, 1, 0, 0)
-        wgpu_render_pass_encoder_end(pass)
-        wgpu_render_pass_encoder_release(pass)
+        wgpu_native::wgpu_render_pass_encoder_set_viewport(pass, left, top, right - left, bottom - top, 0.0, 1.0)
+        wgpu_native::wgpu_render_pass_encoder_draw(pass, 3, 1, 0, 0)
+        wgpu_native::wgpu_render_pass_encoder_end(pass)
+        wgpu_native::wgpu_render_pass_encoder_release(pass)
         if own {
             self.timer.read_back(gpu, encoder)
         }
@@ -333,7 +333,7 @@ impl Shader {
     fn packed(&mut self, gpu: &Gpu, uniforms: &U) -> Packing {
         let mut packing = Packing::new()
         let into = &mut packing as *
-        self.shader.each(uniforms, (i, name, value) => pack(into, value))
+        self.shader.each(uniforms, (i, name, value) => wgpu::pack(into, value))
         if self.shader.wgsl.len == 0 { self.shader.wgsl = gpu.shader_source(uniforms) }
         packing
     }

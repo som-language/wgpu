@@ -58,7 +58,7 @@ impl Attribute for Vector<4, f32> {
 /// The attributes of corner struct `T`, one for each field in order, with where each is in
 /// it, as the CPU lays it out.
 mod fn attributes<T>() -> Array<WGPUVertexAttribute, MOST_ATTRIBUTES> {
-    let sample: T = zeroed()
+    let sample: T = mem::zeroed()
     let mut attributes: Array<WGPUVertexAttribute, MOST_ATTRIBUTES> = Array::empty()
     let mut offset: u64 = 0
     @for f in T {
@@ -87,11 +87,11 @@ pub struct Mesh<T> {
 
 impl Drop for Mesh {
     fn drop(&mut self) {
-        let tally = self.live.many(MAX_OWNERS)
-        let cell = tally.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
+        let tally = self.live.many(wgpu::MAX_OWNERS)
+        let cell = tally.at_mut((self.owner as usize).min(wgpu::MAX_OWNERS - 1))
         *cell = *cell - self.bytes
-        wgpu_buffer_release(self.vertices)
-        wgpu_buffer_release(self.indices)
+        wgpu_native::wgpu_buffer_release(self.vertices)
+        wgpu_native::wgpu_buffer_release(self.indices)
     }
 }
 
@@ -104,11 +104,11 @@ impl Gpu {
 
     /// `mesh`'s corners made `vertices`, as many as it has, its triangles as they were: a mesh whose corners move each frame (a garment's cloth). Nothing if there are more or fewer.
     pub fn rewrite_mesh<T>(&mut self, mesh: &mut Mesh<T>, vertices: &[T]) {
-        let bytes = (vertices.len * size_of<T>()) as u64
+        let bytes = (vertices.len * mem::size_of<T>()) as u64
         if bytes != mesh.vertex_bytes || bytes == 0 { return }
         // After what's recorded, which may draw what it held before.
         self.send()
-        wgpu_queue_write_buffer(self.queue, mesh.vertices, 0, vertices as *, bytes as usize)
+        wgpu_native::wgpu_queue_write_buffer(self.queue, mesh.vertices, 0, vertices as *, bytes as usize)
         @if PROFILING { som::profile::sent("meshes", bytes as usize) }
     }
 
@@ -138,12 +138,12 @@ impl Gpu {
             indices.len
             WGPUBufferUsage::Vertex | self.storage
         )
-        if self.buffer_count >= MAX_LOADED {
+        if self.buffer_count >= wgpu::MAX_LOADED {
             @fail("too many buffers")
         }
         let at = self.buffer_count
         // The buffer's second keeper: each lets it go.
-        wgpu_buffer_add_ref(mesh.vertices)
+        wgpu_native::wgpu_buffer_add_ref(mesh.vertices)
         self.buffers[at] = mesh.vertices
         self.buffer_sizes[at] = mesh.vertex_bytes.max(4)
         self.buffer_kind[at] = self.making
@@ -162,26 +162,26 @@ impl Gpu {
         index_count: usize
         usage: WGPUBufferUsage
     ) -> Mesh<T> {
-        let vertex_bytes = (vertex_count * size_of<T>()) as u64
+        let vertex_bytes = (vertex_count * mem::size_of<T>()) as u64
         let index_bytes = (index_count * 4) as u64
         let vertex_descriptor = WGPUBufferDescriptor {
             usage
             size: if vertex_bytes < 4 { 4 } else { vertex_bytes }
             ..WGPUBufferDescriptor::INIT
         }
-        let vertex_buffer = wgpu_device_create_buffer(self.device, &vertex_descriptor)
-        wgpu_queue_write_buffer(self.queue, vertex_buffer, 0, vertices, vertex_bytes as usize)
+        let vertex_buffer = wgpu_native::wgpu_device_create_buffer(self.device, &vertex_descriptor)
+        wgpu_native::wgpu_queue_write_buffer(self.queue, vertex_buffer, 0, vertices, vertex_bytes as usize)
         let index_descriptor = WGPUBufferDescriptor {
             usage: WGPUBufferUsage::Index | WGPUBufferUsage::CopyDst
             size: if index_bytes < 4 { 4 } else { index_bytes }
             ..WGPUBufferDescriptor::INIT
         }
-        let index_buffer = wgpu_device_create_buffer(self.device, &index_descriptor)
-        wgpu_queue_write_buffer(self.queue, index_buffer, 0, indices, index_bytes as usize)
+        let index_buffer = wgpu_native::wgpu_device_create_buffer(self.device, &index_descriptor)
+        wgpu_native::wgpu_queue_write_buffer(self.queue, index_buffer, 0, indices, index_bytes as usize)
         @if PROFILING { som::profile::sent("meshes", (vertex_bytes + index_bytes) as usize) }
         let made = vertex_bytes + index_bytes
-        let tally = self.live_meshes.many(MAX_OWNERS)
-        let cell = tally.at_mut((self.owner as usize).min(MAX_OWNERS - 1))
+        let tally = self.live_meshes.many(wgpu::MAX_OWNERS)
+        let cell = tally.at_mut((self.owner as usize).min(wgpu::MAX_OWNERS - 1))
         *cell = *cell + made
         Mesh {
             vertices: vertex_buffer

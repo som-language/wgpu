@@ -59,7 +59,7 @@ impl Painter {
     /// Loads the font.
     pub fn new(gpu: &mut Gpu) -> Self {
         let width = GLYPHS * GLYPH_W
-        let mut pixels: [u32; GLYPHS * GLYPH_W * GLYPH_H] = zeroed()
+        let mut pixels: [u32; GLYPHS * GLYPH_W * GLYPH_H] = mem::zeroed()
         for code in 0..GLYPHS {
             for row in 0..GLYPH_H {
                 let bits = FONT[code * GLYPH_H + row]

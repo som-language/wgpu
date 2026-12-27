@@ -30,7 +30,7 @@ impl Gpu {
                 count: TIMESTAMPS
                 ..WGPUQuerySetDescriptor::INIT
             }
-            self.timestamps = wgpu_device_create_query_set(self.device, &q)
+            self.timestamps = wgpu_native::wgpu_device_create_query_set(self.device, &q)
         }
         let first = self.timestamps_taken
         self.timestamps_taken = first + count
@@ -61,9 +61,9 @@ impl Copy for DrawTimer {}
 impl DrawTimer {
     mod fn off() -> Self = Self {
         made: false
-        queries: zeroed()
+        queries: mem::zeroed()
         first: 0
-        resolved: zeroed()
+        resolved: mem::zeroed()
         reading: 0
         draw_ms: 0.0
         pack_ms: 0.0
@@ -81,7 +81,7 @@ impl DrawTimer {
             made: true
             queries: gpu.timestamps
             first
-            resolved: wgpu_device_create_buffer(gpu.device, &resolved)
+            resolved: wgpu_native::wgpu_device_create_buffer(gpu.device, &resolved)
             reading: 0
             draw_ms: 0.0
             pack_ms: 0.0
@@ -92,9 +92,9 @@ impl DrawTimer {
     /// before are still on their way, when these aren't.
     mod fn read_back(&mut self, gpu: &mut Gpu, encoder: WGPUCommandEncoderImpl) {
         if self.reading == 0 {
-            wgpu_command_encoder_resolve_query_set(encoder, self.queries, self.first, 3, self.resolved, 0)
+            wgpu_native::wgpu_command_encoder_resolve_query_set(encoder, self.queries, self.first, 3, self.resolved, 0)
             let at = gpu.start_reading(self.resolved, 24)
-            if at < MAX_READINGS {
+            if at < wgpu::MAX_READINGS {
                 self.reading = at + 1
             }
         }
@@ -113,7 +113,7 @@ impl DrawTimer {
         self.reading = 0
         // Ticks to nanoseconds, then milliseconds. A first timestamp that was never written
         // is 0: that frame's draws aren't known, its packing still is.
-        let to_ms = wgpuQueueGetTimestampPeriod(gpu.queue) / 1000000.0
+        let to_ms = wgpu::timestamp_period(gpu.queue) / 1000000.0
         if ticks[0] > 0 && ticks[1] > ticks[0] {
             self.draw_ms = (ticks[1] - ticks[0]) as f32 * to_ms
         }
@@ -142,9 +142,9 @@ impl Copy for Timer {}
 impl Timer {
     mod fn off() -> Self = Self {
         made: false
-        queries: zeroed()
+        queries: mem::zeroed()
         first: 0
-        resolved: zeroed()
+        resolved: mem::zeroed()
         reading: 0
         last_ms: 0.0
     }
@@ -161,7 +161,7 @@ impl Timer {
             made: true
             queries: gpu.timestamps
             first
-            resolved: wgpu_device_create_buffer(gpu.device, &resolved)
+            resolved: wgpu_native::wgpu_device_create_buffer(gpu.device, &resolved)
             reading: 0
             last_ms: 0.0
         }
@@ -179,9 +179,9 @@ impl Timer {
     /// before are still on their way, when these aren't.
     mod fn read_back(&mut self, gpu: &mut Gpu, encoder: WGPUCommandEncoderImpl) {
         if self.reading == 0 {
-            wgpu_command_encoder_resolve_query_set(encoder, self.queries, self.first, 2, self.resolved, 0)
+            wgpu_native::wgpu_command_encoder_resolve_query_set(encoder, self.queries, self.first, 2, self.resolved, 0)
             let at = gpu.start_reading(self.resolved, 16)
-            if at < MAX_READINGS {
+            if at < wgpu::MAX_READINGS {
                 self.reading = at + 1
             }
         }
@@ -201,7 +201,7 @@ impl Timer {
         self.reading = 0
         if ticks[1] > ticks[0] {
             // Ticks to nanoseconds, then milliseconds.
-            self.last_ms = (ticks[1] - ticks[0]) as f32 * wgpuQueueGetTimestampPeriod(gpu.queue) / 1000000.0
+            self.last_ms = (ticks[1] - ticks[0]) as f32 * wgpu::timestamp_period(gpu.queue) / 1000000.0
         }
         self.last_ms
     }
@@ -245,7 +245,7 @@ impl Span {
         }
         let encoder = gpu.encoder()
         if gpu.spans {
-            wgpu_command_encoder_write_timestamp(encoder, self.timer.queries, self.timer.first)
+            wgpu_native::wgpu_command_encoder_write_timestamp(encoder, self.timer.queries, self.timer.first)
             return
         }
         // The passes from here on write its timestamps: the first its start, each its end.
@@ -263,7 +263,7 @@ impl Span {
         // The pass still open ends here, with the span's end written at its end.
         let encoder = gpu.encoder()
         if gpu.spans {
-            wgpu_command_encoder_write_timestamp(encoder, self.timer.queries, self.timer.first + 1)
+            wgpu_native::wgpu_command_encoder_write_timestamp(encoder, self.timer.queries, self.timer.first + 1)
             self.timer.read_back(gpu, encoder)
             return
         }

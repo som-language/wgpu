@@ -35,7 +35,7 @@ impl Gpu {
         format: WGPUTextureFormat
         bare: bool
     ) -> gpu::Texture<T, S> {
-        if self.loaded + 1 > MAX_LOADED {
+        if self.loaded + 1 > wgpu::MAX_LOADED {
             @fail("too many textures")
         }
         let at = self.loaded
@@ -69,9 +69,9 @@ impl Gpu {
             sample_count: 1
             ..WGPUTextureDescriptor::INIT
         }
-        let texture = wgpu_device_create_texture(self.device, &resolved)
-        self.hold(MEMORY_TARGETS, drawable_bytes(width, height, samples, format, bare))
-        let view = wgpu_texture_create_view(texture, &WHOLE_TEXTURE)
+        let texture = wgpu_native::wgpu_device_create_texture(self.device, &resolved)
+        self.hold(wgpu::MEMORY_TARGETS, drawable_bytes(width, height, samples, format, bare))
+        let view = wgpu_native::wgpu_texture_create_view(texture, &wgpu::WHOLE_TEXTURE)
         self.keep_slot(at, texture, view)
         // What's drawn into, if it's multisampled, and the depth, as many samples: each held by
         // its view alone.
@@ -94,7 +94,7 @@ impl Gpu {
             sample_count: samples
             ..WGPUTextureDescriptor::INIT
         }
-        let depth_view = if bare { zeroed() } else { view_alone(self.device, &depth) }
+        let depth_view = if bare { mem::zeroed() } else { view_alone(self.device, &depth) }
         let id = (at + 1) as u32
         Drawable { id, samples, format, resolved: view, multisampled, depth: depth_view, bare, stamp: 0, written: 0, spare: 0 }
     }
@@ -105,17 +105,17 @@ impl Gpu {
     pub fn resize<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) {
         let old = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
-        return if at >= MAX_LOADED
+        return if at >= wgpu::MAX_LOADED
         // What's recorded may use what's going.
         self.send()
         let owner = self.owner
         self.owner = self.texture_owner[at]
-        self.unhold(MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, old.samples, old.format, old.bare))
+        self.unhold(wgpu::MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, old.samples, old.format, old.bare))
         self.drop_drawable(old)
         let spare_at = (old.spare as usize) -% 1
-        if spare_at < MAX_LOADED && !self.texture_freed[spare_at] {
+        if spare_at < wgpu::MAX_LOADED && !self.texture_freed[spare_at] {
             let spare = self.drawable_of(old.spare)
-            self.unhold(MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, spare.samples, spare.format, spare.bare))
+            self.unhold(wgpu::MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, spare.samples, spare.format, spare.bare))
             self.drop_drawable(spare)
             self.texture_freed[spare_at] = true
         }
@@ -153,12 +153,12 @@ impl Gpu {
     /// Gives back what `make_drawable` made for `d`: its views, and the texture.
     fn drop_drawable(&mut self, d: Drawable) {
         let at = (d.id as usize) -% 1
-        return if at >= MAX_LOADED
-        if d.samples > 1 { wgpu_texture_view_release(d.multisampled) }
-        if !d.bare { wgpu_texture_view_release(d.depth) }
-        wgpu_texture_view_release(self.views[at])
-        wgpu_texture_destroy(self.textures[at])
-        wgpu_texture_release(self.textures[at])
+        return if at >= wgpu::MAX_LOADED
+        if d.samples > 1 { wgpu_native::wgpu_texture_view_release(d.multisampled) }
+        if !d.bare { wgpu_native::wgpu_texture_view_release(d.depth) }
+        wgpu_native::wgpu_texture_view_release(self.views[at])
+        wgpu_native::wgpu_texture_destroy(self.textures[at])
+        wgpu_native::wgpu_texture_release(self.textures[at])
     }
 
     /// Makes the next draw to `texture` clear it, though it's been drawn to this frame: for one
@@ -196,7 +196,7 @@ impl Gpu {
         let d = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
         let spare_at = (d.spare as usize) -% 1
-        let kept = spare_at < MAX_LOADED && !self.texture_freed[spare_at]
+        let kept = spare_at < wgpu::MAX_LOADED && !self.texture_freed[spare_at]
         if kept {
             return gpu::Texture { id: d.spare, width: texture.width, height: texture.height }
         }
@@ -222,7 +222,7 @@ impl Gpu {
     mod fn swap_ids(&mut self, a: u32, b: u32) {
         let a_at = (a as usize) -% 1
         let b_at = (b as usize) -% 1
-        return if a_at >= MAX_LOADED || b_at >= MAX_LOADED || a == b
+        return if a_at >= wgpu::MAX_LOADED || b_at >= wgpu::MAX_LOADED || a == b
         let texture = self.textures[a_at]
         self.textures[a_at] = self.textures[b_at]
         self.textures[b_at] = texture
@@ -244,8 +244,8 @@ impl Gpu {
 
     /// How many times what's behind the texture whose binding is `id` has been swapped (`swap_ids`): 0 for what isn't a texture.
     mod fn swaps_of(&self, id: u32) -> u32 {
-        return 0 if id & (BUFFER_ID | ACCELERATED_ID) != 0
-        let at = ((id & (VOLUME_ID - 1)) as usize) -% 1
+        return 0 if id & (wgpu::BUFFER_ID | wgpu::ACCELERATED_ID) != 0
+        let at = ((id & (wgpu::VOLUME_ID - 1)) as usize) -% 1
         self.texture_swaps.get(at) else 0
     }
 
@@ -268,15 +268,15 @@ impl Gpu {
 /// holds: its pixels, those drawn into if it's multisampled, and the depth.
 fn drawable_bytes(width: i32, height: i32, samples: u32, format: WGPUTextureFormat, bare: bool) -> u64 {
     let pixels = (width.max(1) as u64) * (height.max(1) as u64)
-    let colour = format_bytes(format)
+    let colour = wgpu::format_bytes(format)
     pixels * colour + (if samples > 1 { pixels * colour * (samples as u64) } else { 0 }) + (if bare { 0 } else { pixels * 4 * (samples as u64) })
 }
 
 /// A view of a texture made by `descriptor`, which holds it: the texture's own handle is let go.
 fn view_alone(device: WGPUDeviceImpl, descriptor: &WGPUTextureDescriptor) -> WGPUTextureViewImpl {
-    let texture = wgpu_device_create_texture(device, descriptor)
-    let view = wgpu_texture_create_view(texture, &WHOLE_TEXTURE)
-    wgpu_texture_release(texture)
+    let texture = wgpu_native::wgpu_device_create_texture(device, descriptor)
+    let view = wgpu_native::wgpu_texture_create_view(texture, &wgpu::WHOLE_TEXTURE)
+    wgpu_native::wgpu_texture_release(texture)
     view
 }
 
@@ -421,7 +421,7 @@ mod @const MOST_TARGETS: usize = 8
 
 /// The outputs of struct `T`, one for each field in order.
 mod fn outputs_of<T>() -> Array<Output, MOST_TARGETS> {
-    let sample: T = zeroed()
+    let sample: T = mem::zeroed()
     let mut outputs: Array<Output, MOST_TARGETS> = Array::empty()
     let mut offset: usize = 0
     @for f in T {
@@ -540,7 +540,7 @@ impl Gpu {
 
     /// What the GPU's said of the time `image`'s buffer `id`'s draws and packing took: each.
     fn times_of(&mut self, image: u32) -> (f32, f32) {
-        let mut found: Rendered = zeroed()
+        let mut found: Rendered = mem::zeroed()
         let mut have = false
         for r in self.rendered.as_slice() if r.image == image {
             found = r
@@ -567,7 +567,7 @@ impl Gpu {
         outputs: &Array<Output, MOST_TARGETS>
         resolve: string
     ) -> Rendered {
-        let mut found: Rendered = zeroed()
+        let mut found: Rendered = mem::zeroed()
         let mut have = false
         for r in self.rendered.as_slice() if r.image == image {
             found = r
@@ -580,18 +580,18 @@ impl Gpu {
             // What's recorded may draw to the textures that are going.
             self.send()
             for i in 0..MOST_TARGETS if i < found.count {
-                wgpu_texture_view_release(found.views[i])
-                wgpu_texture_release(found.textures[i])
+                wgpu_native::wgpu_texture_view_release(found.views[i])
+                wgpu_native::wgpu_texture_release(found.textures[i])
             }
-            wgpu_texture_view_release(found.depth_view)
-            wgpu_texture_release(found.depth)
+            wgpu_native::wgpu_texture_view_release(found.depth_view)
+            wgpu_native::wgpu_texture_release(found.depth)
             let made = self.rendered_textures(found, width, height, outputs)
             for r in self.rendered.as_slice_mut() if r.image == image {
                 *r = made
             }
             return made
         }
-        let mut made: Rendered = zeroed()
+        let mut made: Rendered = mem::zeroed()
         made.image = image
         made.owner = self.owner
         made.times = DrawTimer::on(self)
@@ -626,9 +626,9 @@ impl Gpu {
                 format: outputs[i].format
                 ..WGPUTextureDescriptor::INIT
             }
-            r.textures[i] = wgpu_device_create_texture(self.device, &d)
-            r.views[i] = wgpu_texture_create_view(r.textures[i], &WHOLE_TEXTURE)
-            r.bytes += (size.width as u64) * (size.height as u64) * format_bytes(outputs[i].format)
+            r.textures[i] = wgpu_native::wgpu_device_create_texture(self.device, &d)
+            r.views[i] = wgpu_native::wgpu_texture_create_view(r.textures[i], &wgpu::WHOLE_TEXTURE)
+            r.bytes += (size.width as u64) * (size.height as u64) * wgpu::format_bytes(outputs[i].format)
         }
         let depth = WGPUTextureDescriptor {
             usage: WGPUTextureUsage::RenderAttachment
@@ -637,8 +637,8 @@ impl Gpu {
             format: WGPUTextureFormat::Depth32Float
             ..WGPUTextureDescriptor::INIT
         }
-        r.depth = wgpu_device_create_texture(self.device, &depth)
-        r.depth_view = wgpu_texture_create_view(r.depth, &WHOLE_TEXTURE)
+        r.depth = wgpu_native::wgpu_device_create_texture(self.device, &depth)
+        r.depth_view = wgpu_native::wgpu_texture_create_view(r.depth, &wgpu::WHOLE_TEXTURE)
         r.bytes += (size.width as u64) * (size.height as u64) * 4
         r
     }
@@ -684,28 +684,28 @@ impl Gpu {
             entries: entries.as_ptr() as *
             ..WGPUBindGroupLayoutDescriptor::INIT
         }
-        r.layout = wgpu_device_create_bind_group_layout(self.device, &layout_descriptor)
+        r.layout = wgpu_native::wgpu_device_create_bind_group_layout(self.device, &layout_descriptor)
         let pipeline_layout_descriptor = WGPUPipelineLayoutDescriptor {
             bind_group_layout_count: 1
             bind_group_layouts: &r.layout as *
             ..WGPUPipelineLayoutDescriptor::INIT
         }
-        let pipeline_layout = wgpu_device_create_pipeline_layout(self.device, &pipeline_layout_descriptor)
-        let module = shader_module(self.device, wgsl)
+        let pipeline_layout = wgpu_native::wgpu_device_create_pipeline_layout(self.device, &pipeline_layout_descriptor)
+        let module = wgpu::shader_module(self.device, wgsl)
         let d = WGPUComputePipelineDescriptor {
-            label: label(wgsl.c_str)
+            label: wgpu::label(wgsl.c_str)
             layout: pipeline_layout
-            compute: WGPUComputeState { module, entry_point: view("cs_main"), ..WGPUComputeState::INIT }
+            compute: WGPUComputeState { module, entry_point: wgpu::view("cs_main"), ..WGPUComputeState::INIT }
             ..WGPUComputePipelineDescriptor::INIT
         }
-        r.pipeline = wgpu_device_create_compute_pipeline(self.device, &d)
+        r.pipeline = wgpu_native::wgpu_device_create_compute_pipeline(self.device, &d)
         r
     }
 
     /// Packs what's been drawn to the image whose buffer is `image` into its items, if any has
     /// been since they were last. Before anything reads them.
     mod fn resolve_pending(&mut self, image: u32) {
-        let mut found: Rendered = zeroed()
+        let mut found: Rendered = mem::zeroed()
         let mut have = false
         for r in self.rendered.as_slice() if r.image == image && r.dirty {
             found = r
@@ -740,7 +740,7 @@ impl Gpu {
             entries: entries.as_ptr() as *
             ..WGPUBindGroupDescriptor::INIT
         }
-        let group = wgpu_device_create_bind_group(self.device, &d)
+        let group = wgpu_native::wgpu_device_create_bind_group(self.device, &d)
         let no_offsets: u32 = 0
         let groups_across = ((r.width + 7) / 8) as u32
         let groups_down = ((r.height + 7) / 8) as u32
@@ -754,12 +754,12 @@ impl Gpu {
                 ..WGPUPassTimestampWrites::INIT
             }
             let d = WGPUComputePassDescriptor { timestamp_writes: &writes as *, ..WGPUComputePassDescriptor::INIT }
-            let pass = wgpu_command_encoder_begin_compute_pass(encoder, &d)
-            wgpu_compute_pass_encoder_set_pipeline(pass, r.pipeline)
-            wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 0, &no_offsets)
-            wgpu_compute_pass_encoder_dispatch_workgroups(pass, groups_across, groups_down, 1)
-            wgpu_compute_pass_encoder_end(pass)
-            wgpu_compute_pass_encoder_release(pass)
+            let pass = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &d)
+            wgpu_native::wgpu_compute_pass_encoder_set_pipeline(pass, r.pipeline)
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 0, &no_offsets)
+            wgpu_native::wgpu_compute_pass_encoder_dispatch_workgroups(pass, groups_across, groups_down, 1)
+            wgpu_native::wgpu_compute_pass_encoder_end(pass)
+            wgpu_native::wgpu_compute_pass_encoder_release(pass)
             let mut times = r.times
             times.read_back(self, encoder)
             for x in self.rendered.as_slice_mut() if x.image == image {
@@ -767,10 +767,10 @@ impl Gpu {
             }
         } else {
             let pass = self.compute_pass()
-            wgpu_compute_pass_encoder_set_pipeline(pass, r.pipeline)
-            wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 0, &no_offsets)
-            wgpu_compute_pass_encoder_dispatch_workgroups(pass, groups_across, groups_down, 1)
+            wgpu_native::wgpu_compute_pass_encoder_set_pipeline(pass, r.pipeline)
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 0, group, 0, &no_offsets)
+            wgpu_native::wgpu_compute_pass_encoder_dispatch_workgroups(pass, groups_across, groups_down, 1)
         }
-        wgpu_bind_group_release(group)
+        wgpu_native::wgpu_bind_group_release(group)
     }
 }

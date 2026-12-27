@@ -1,15 +1,18 @@
 @if WEB {
     // In a browser, WebGPU's C API is the page's own, `navigator.gpu`, and it draws to the page's
     // canvas: `webgpu.js`, beside this file, gives what's used of it.
-    use extern "webgpu.js" from "webgpu.h"
+    // Called what the library is elsewhere, so the rest is written once.
+    use extern "webgpu.js" as wgpu_native from "webgpu.h"
     extern "webgpu.js" {
         pkg fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
     }
+    /// Nanoseconds a timestamp's tick is.
+    mod fn timestamp_period(queue: WGPUQueueImpl) -> f32 = wgpu_native::wgpuQueueGetTimestampPeriod(queue)
 } else {
     use wgpu_native
     extern {
-        /// wgpu-native's own, from `wgpu.h`: nanoseconds a timestamp's tick is.
-        mod fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
+        /// wgpu-native's own, from `wgpu.h`.
+        fn wgpuQueueGetTimestampPeriod(queue: WGPUQueueImpl) -> f32
         /// With `wait`, returns once the GPU has done all it was sent, asleep until then.
         mod fn wgpuDevicePoll(device: WGPUDeviceImpl, wait: u32, submission: *) -> u32
         // Its ray tracing, from the `wgpu.h` of a build that has it, as the flake's does:
@@ -34,6 +37,8 @@
             tlases: *
         )
     }
+    /// Nanoseconds a timestamp's tick is.
+    mod fn timestamp_period(queue: WGPUQueueImpl) -> f32 = wgpuQueueGetTimestampPeriod(queue)
 }
 use som::mem
 use som::io
@@ -350,11 +355,11 @@ fn describe(adapter: WGPUAdapterImpl) -> Described {
         return Described { name: string::from(""), kind: GpuKind::Unknown, metal: false }
     } else {
         let mut info = WGPUAdapterInfo::INIT
-        if wgpu_adapter_get_info(adapter, &mut info) != WGPUStatus::Success {
+        if wgpu_native::wgpu_adapter_get_info(adapter, &mut info) != WGPUStatus::Success {
             return Described { name: string::from(""), kind: GpuKind::Unknown, metal: false }
         }
         let mut name = string::from("")
-        if info.device.data as * != null() {
+        if info.device.data as * != mem::null() {
             if info.device.length == STRLEN {
                 name = string::from_c(info.device.data)
             } else {
@@ -368,7 +373,7 @@ fn describe(adapter: WGPUAdapterImpl) -> Described {
             GpuKind::Integrated
         } else if info.adapter_type == WGPUAdapterType::Cpu { GpuKind::Software } else { GpuKind::Unknown }
         let metal = info.backend_type == WGPUBackendType::Metal
-        wgpu_adapter_info_free_members(info)
+        wgpu_native::wgpu_adapter_info_free_members(info)
         return Described { name, kind, metal }
     }
 }
@@ -392,7 +397,7 @@ mod struct Waiting<T> {
 }
 
 impl Waiting {
-    mod fn new() -> Self = Waiting { done: false, ok: false, value: zeroed() }
+    mod fn new() -> Self = Waiting { done: false, ok: false, value: mem::zeroed() }
 
     /// The one a callback's `userdata` points to.
     mod fn of(userdata: *) -> &mut Self = (userdata as *Self).at_mut()
@@ -408,7 +413,7 @@ impl Waiting {
         // Read where the callback writes it, each time round.
         let at = self as * as *Self
         while !at.at().done {
-            wgpu_instance_process_events(instance)
+            wgpu_native::wgpu_instance_process_events(instance)
         }
         self.ok
     }
@@ -438,7 +443,7 @@ fn find_adapter(instance: WGPUInstanceImpl, surface: WGPUSurfaceImpl) -> WGPUAda
         userdata1: &mut found as *
         ..WGPURequestAdapterCallbackInfo::INIT
     }
-    wgpu_instance_request_adapter(instance, &options, asked)
+    wgpu_native::wgpu_instance_request_adapter(instance, &options, asked)
     if !found.wait(instance) {
         @fail("no GPU adapter")
     }
@@ -449,28 +454,29 @@ fn find_adapter(instance: WGPUInstanceImpl, surface: WGPUSurfaceImpl) -> WGPUAda
 /// work, where it can.
 fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: &Described) -> WGPUDeviceImpl {
     let mut features: Array<WGPUFeatureName, 8> = Array::empty()
-    if wgpu_adapter_has_feature(adapter, WGPUFeatureName::TimestampQuery) != 0 {
+    if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::TimestampQuery) != 0 {
         features.push(WGPUFeatureName::TimestampQuery)
     }
     // Pictures kept as blocks of 4 by 4 pixels (`image::encode`), where the GPU reads them: a quarter to an eighth of the memory. `SOM_TEXTURES=0` for plain ones.
-    if wgpu_adapter_has_feature(adapter, WGPUFeatureName::TextureCompressionBC) != 0 && compression_wanted() {
+    if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::TextureCompressionBC) != 0
+        && wgpu::compression_wanted() {
         features.push(WGPUFeatureName::TextureCompressionBC)
     }
     // Textures of 32-bit floats (`gpu::Float`) sampled smoothly and blended, as others are.
-    if wgpu_adapter_has_feature(adapter, WGPUFeatureName::Float32Filterable) != 0 {
+    if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::Float32Filterable) != 0 {
         features.push(WGPUFeatureName::Float32Filterable)
     }
-    if wgpu_adapter_has_feature(adapter, WGPUFeatureName::Float32Blendable) != 0 {
+    if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::Float32Blendable) != 0 {
         features.push(WGPUFeatureName::Float32Blendable)
     }
     // Timestamps between passes. Metal says it can on Apple's GPUs, which only time at the
     // ends of passes, and writes nothing: a `Span` there is timed by the passes in it.
     let spans = SPAN_FEATURE as WGPUFeatureName
-    if !described.metal && wgpu_adapter_has_feature(adapter, spans) != 0 {
+    if !described.metal && wgpu_native::wgpu_adapter_has_feature(adapter, spans) != 0 {
         features.push(spans)
     }
     let lines = LINES_FEATURE as WGPUFeatureName
-    if wgpu_adapter_has_feature(adapter, lines) != 0 { features.push(lines) }
+    if wgpu_native::wgpu_adapter_has_feature(adapter, lines) != 0 { features.push(lines) }
     // Ray queries: where this wgpu-native can build what they trace, and they aren't turned
     // off, `SOM_RAY_QUERIES=0`, to compare with walking the trees.
     // A GPU that walks the trees in software anyway, for Metal, is slower at it than our own
@@ -478,7 +484,7 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     let rays = RAY_QUERY_FEATURE as WGPUFeatureName
     let asked: string? = io::get_env("SOM_RAY_QUERIES")
     let wanted = if asked { asked != "0" } else { traces_in_hardware(described) }
-    if rays_linked() && wanted && wgpu_adapter_has_feature(adapter, rays) != 0 {
+    if rays_linked() && wanted && wgpu_native::wgpu_adapter_has_feature(adapter, rays) != 0 {
         features.push(rays)
     }
     // What a pass draws to at once, together, is capped at 32 bytes a pixel unless it's asked
@@ -489,7 +495,7 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     let mut limits = WGPULimits::INIT
     @if !WEB {
         let mut best = WGPULimits::INIT
-        wgpu_adapter_get_limits(adapter, &mut best)
+        wgpu_native::wgpu_adapter_get_limits(adapter, &mut best)
         limits.max_color_attachment_bytes_per_sample = best.max_color_attachment_bytes_per_sample
         limits.max_sampled_textures_per_shader_stage = best.max_sampled_textures_per_shader_stage
         limits.max_storage_buffers_per_shader_stage = best.max_storage_buffers_per_shader_stage
@@ -527,7 +533,7 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
         userdata1: &mut made as *
         ..WGPURequestDeviceCallbackInfo::INIT
     }
-    wgpu_adapter_request_device(adapter, &descriptor, asked)
+    wgpu_native::wgpu_adapter_request_device(adapter, &descriptor, asked)
     if !made.wait(instance) {
         @fail("no GPU device")
     }
@@ -553,7 +559,7 @@ fn rays_linked() -> bool {
     @if WEB {
         return false
     } else {
-        return wgpuDeviceCreateBlas as * != null()
+        return wgpuDeviceCreateBlas as * != mem::null()
     }
 }
 
@@ -563,12 +569,12 @@ fn rays_linked() -> bool {
 fn window_surface(instance: WGPUInstanceImpl, window: gpu::WindowHandle) -> WGPUSurfaceImpl {
     @if WEB {
         let descriptor = WGPUSurfaceDescriptor::INIT
-        return wgpu_instance_create_surface(instance, &descriptor)
+        return wgpu_native::wgpu_instance_create_surface(instance, &descriptor)
     } else {
         if window.kind == gpu::WindowKind::Metal {
             let source = WGPUSurfaceSourceMetalLayer { layer: window.window, ..WGPUSurfaceSourceMetalLayer::INIT }
             let descriptor = WGPUSurfaceDescriptor { next_in_chain: &source as *, ..WGPUSurfaceDescriptor::INIT }
-            return wgpu_instance_create_surface(instance, &descriptor)
+            return wgpu_native::wgpu_instance_create_surface(instance, &descriptor)
         }
         if window.kind == gpu::WindowKind::Win32 {
             let source = WGPUSurfaceSourceWindowsHWND {
@@ -577,7 +583,7 @@ fn window_surface(instance: WGPUInstanceImpl, window: gpu::WindowHandle) -> WGPU
                 ..WGPUSurfaceSourceWindowsHWND::INIT
             }
             let descriptor = WGPUSurfaceDescriptor { next_in_chain: &source as *, ..WGPUSurfaceDescriptor::INIT }
-            return wgpu_instance_create_surface(instance, &descriptor)
+            return wgpu_native::wgpu_instance_create_surface(instance, &descriptor)
         }
         if window.kind == gpu::WindowKind::Wayland {
             let source = WGPUSurfaceSourceWaylandSurface {
@@ -586,7 +592,7 @@ fn window_surface(instance: WGPUInstanceImpl, window: gpu::WindowHandle) -> WGPU
                 ..WGPUSurfaceSourceWaylandSurface::INIT
             }
             let descriptor = WGPUSurfaceDescriptor { next_in_chain: &source as *, ..WGPUSurfaceDescriptor::INIT }
-            return wgpu_instance_create_surface(instance, &descriptor)
+            return wgpu_native::wgpu_instance_create_surface(instance, &descriptor)
         }
         let source = WGPUSurfaceSourceXlibWindow {
             display: window.display
@@ -594,7 +600,7 @@ fn window_surface(instance: WGPUInstanceImpl, window: gpu::WindowHandle) -> WGPU
             ..WGPUSurfaceSourceXlibWindow::INIT
         }
         let descriptor = WGPUSurfaceDescriptor { next_in_chain: &source as *, ..WGPUSurfaceDescriptor::INIT }
-        return wgpu_instance_create_surface(instance, &descriptor)
+        return wgpu_native::wgpu_instance_create_surface(instance, &descriptor)
     }
 }
 
@@ -602,7 +608,7 @@ impl Gpu {
     /// The GPU, drawing to `window`: one a window library opened (`sdl::Window::open`). Each
     /// frame starts with `frame(&window)`, which sizes what's drawn to the window.
     pub fn open<W is gpu::Window>(window: &W) -> Self {
-        let instance = wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
+        let instance = wgpu_native::wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
         let surface = window_surface(instance, window.handle())
         let adapter = find_adapter(instance, surface)
         let described = describe(adapter)
@@ -610,7 +616,7 @@ impl Gpu {
 
         // Plain 8-bit colour, as raylib draws: a shader's colours are written as they are.
         let mut capabilities = WGPUSurfaceCapabilities::INIT
-        wgpu_surface_get_capabilities(surface, adapter, &mut capabilities)
+        wgpu_native::wgpu_surface_get_capabilities(surface, adapter, &mut capabilities)
         let formats = (capabilities.formats as *WGPUTextureFormat).many(capabilities.format_count)
         if formats.capacity == 0 { @fail "the GPU can't draw to this window" }
         let mut format = *formats.at(0)
@@ -645,8 +651,8 @@ impl Gpu {
     /// The GPU without a window: for compute kernels, and reading back what they work out.
     /// Nothing is drawn: `frame` and `present` aren't for it.
     pub fn headless() -> Self {
-        let instance = wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
-        let adapter = find_adapter(instance, zeroed())
+        let instance = wgpu_native::wgpu_create_instance(&WGPUInstanceDescriptor::INIT)
+        let adapter = find_adapter(instance, mem::zeroed())
         let described = describe(adapter)
         let device = open_device(instance, adapter, &described)
         Self::on(instance, adapter, device, described)
@@ -659,10 +665,10 @@ impl Gpu {
         Self {
             windowed: false
             instance
-            surface: zeroed()
+            surface: mem::zeroed()
             adapter
             device
-            queue: wgpu_device_get_queue(device)
+            queue: wgpu_native::wgpu_device_get_queue(device)
             format: WGPUTextureFormat::Undefined
             present: WGPUPresentMode::Fifo
             width: 0
@@ -674,43 +680,43 @@ impl Gpu {
             area_width: 0
             area_height: 0
             remade: 0
-            pending: zeroed()
+            pending: mem::zeroed()
             has_pending: false
             groups: List::empty()
             grouping: groups == "1"
-            computing: zeroed()
+            computing: mem::zeroed()
             has_computing: false
-            rendering: zeroed()
+            rendering: mem::zeroed()
             has_rendering: false
             rendering_key: 0
             ring: uniform_ring(device)
-            ring_data: zeroed_words(RING_BYTES / 4)
+            ring_data: wgpu::zeroed_words(RING_BYTES / 4)
             ring_used: 0
             counted: counted_slots(device)
-            counted_data: zeroed_words(MOST_COUNTED * COUNTED_WORDS)
+            counted_data: wgpu::zeroed_words(MOST_COUNTED * COUNTED_WORDS)
             counted_used: 0
             passes: 0
-            frame: zeroed()
-            view: zeroed()
+            frame: mem::zeroed()
+            view: mem::zeroed()
             cleared: false
             drawing: false
-            views: zeroed()
-            textures: zeroed()
-            layer_stamp: zeroed()
-            layer_view: zeroed()
-            texture_owner: zeroed()
-            texture_freed: zeroed()
-            texture_swaps: zeroed()
+            views: mem::zeroed()
+            textures: mem::zeroed()
+            layer_stamp: mem::zeroed()
+            layer_view: mem::zeroed()
+            texture_owner: mem::zeroed()
+            texture_freed: mem::zeroed()
+            texture_swaps: mem::zeroed()
             loaded: 0
-            buffers: zeroed()
-            buffer_sizes: zeroed()
-            buffer_kind: zeroed()
-            buffer_owner: zeroed()
+            buffers: mem::zeroed()
+            buffer_sizes: mem::zeroed()
+            buffer_kind: mem::zeroed()
+            buffer_owner: mem::zeroed()
             buffer_count: 0
-            sent_versions: zeroed()
-            readings: free_readings()
-            depth: zeroed()
-            depth_view: zeroed()
+            sent_versions: mem::zeroed()
+            readings: wgpu::free_readings()
+            depth: mem::zeroed()
+            depth_view: mem::zeroed()
             has_depth: false
             depth_cleared: false
             rendered: List::empty()
@@ -720,39 +726,39 @@ impl Gpu {
             held: List::empty()
             owners: List::empty()
             owner: 0
-            making: MEMORY_BUFFERS
-            live_meshes: zeroed_tally()
+            making: wgpu::MEMORY_BUFFERS
+            live_meshes: wgpu::zeroed_tally()
             frames: 0
             screenshot_to: string::from("")
             offscreen: false
             hidden_drawn: false
-            hidden: zeroed()
+            hidden: mem::zeroed()
             hidden_width: 0
             hidden_height: 0
             copyable: false
             frame_copyable: false
             transparent: false
-            timing: wgpu_device_has_feature(device, WGPUFeatureName::TimestampQuery) != 0
-            spans: wgpu_device_has_feature(device, SPAN_FEATURE as WGPUFeatureName) != 0
+            timing: wgpu_native::wgpu_device_has_feature(device, WGPUFeatureName::TimestampQuery) != 0
+            spans: wgpu_native::wgpu_device_has_feature(device, SPAN_FEATURE as WGPUFeatureName) != 0
             spanning: false
-            span_queries: zeroed()
+            span_queries: mem::zeroed()
             span_first: 0
             span_begun: false
-            timestamps: zeroed()
+            timestamps: mem::zeroed()
             timestamps_taken: 0
             outer_only: pass_times == "1"
             taking_outer: false
             kernels: List::empty()
             shaders: List::empty()
-            profile: zeroed()
+            profile: mem::zeroed()
             wireframe: io::get_env("SOM_WIREFRAME")
-                && wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
-            draws_lines: wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
+                && wgpu_native::wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
+            draws_lines: wgpu_native::wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
             hides_lines: false
-            ray_queries: wgpu_device_has_feature(device, RAY_QUERY_FEATURE as WGPUFeatureName) != 0
+            ray_queries: wgpu_native::wgpu_device_has_feature(device, RAY_QUERY_FEATURE as WGPUFeatureName) != 0
             kind: described.kind
             name: described.name
-            compressed: wgpu_device_has_feature(device, WGPUFeatureName::TextureCompressionBC) != 0
+            compressed: wgpu_native::wgpu_device_has_feature(device, WGPUFeatureName::TextureCompressionBC) != 0
             storage: STORAGE
             accelerated: List::empty()
         }.with_rays().profiled()
@@ -795,19 +801,19 @@ impl Gpu {
         pixels: u64
         tallies: WGPUBufferImpl
     ) -> WGPURenderPassEncoderImpl {
-        descriptor.label = label(wgsl)
+        descriptor.label = wgpu::label(wgsl)
         let mut writes = WGPUPassTimestampWrites::INIT
-        if self.spanning && descriptor.timestamp_writes == null() {
+        if self.spanning && descriptor.timestamp_writes == mem::null() {
             writes = self.span_writes()
             descriptor.timestamp_writes = &writes as *
         }
         // A shader timed by its own `ms` isn't by `--profile` too.
         @if PROFILING {
-            if descriptor.timestamp_writes == null() && self.profile_pass(&mut writes, wgsl, pixels, tallies) {
+            if descriptor.timestamp_writes == mem::null() && self.profile_pass(&mut writes, wgsl, pixels, tallies) {
                 descriptor.timestamp_writes = &writes as *
             }
         }
-        wgpu_command_encoder_begin_render_pass(encoder, descriptor)
+        wgpu_native::wgpu_command_encoder_begin_render_pass(encoder, descriptor)
     }
 
     /// The compute pass a dispatch of the kernel whose WGSL is `wgsl`, by `threads` threads, is
@@ -817,11 +823,11 @@ impl Gpu {
             if self.profile.can {
                 let encoder = self.encoder()
                 let mut writes = WGPUPassTimestampWrites::INIT
-                let mut d = WGPUComputePassDescriptor { label: label(wgsl), ..WGPUComputePassDescriptor::INIT }
+                let mut d = WGPUComputePassDescriptor { label: wgpu::label(wgsl), ..WGPUComputePassDescriptor::INIT }
                 if self.profile_pass(&mut writes, wgsl, threads, tallies) {
                     d.timestamp_writes = &writes as *
                 }
-                self.computing = wgpu_command_encoder_begin_compute_pass(encoder, &d)
+                self.computing = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &d)
                 self.has_computing = true
                 return self.computing
             }
@@ -868,12 +874,12 @@ impl Gpu {
             present_mode: self.present
             ..WGPUSurfaceConfiguration::INIT
         }
-        wgpu_surface_configure(self.surface, &config)
+        wgpu_native::wgpu_surface_configure(self.surface, &config)
 
         // A depth buffer as big.
         if self.has_depth {
-            wgpu_texture_view_release(self.depth_view)
-            wgpu_texture_release(self.depth)
+            wgpu_native::wgpu_texture_view_release(self.depth_view)
+            wgpu_native::wgpu_texture_release(self.depth)
         }
         self.has_depth = true
         let depth = WGPUTextureDescriptor {
@@ -883,8 +889,8 @@ impl Gpu {
             format: WGPUTextureFormat::Depth32Float
             ..WGPUTextureDescriptor::INIT
         }
-        self.depth = wgpu_device_create_texture(self.device, &depth)
-        self.depth_view = wgpu_texture_create_view(self.depth, &WHOLE_TEXTURE)
+        self.depth = wgpu_native::wgpu_device_create_texture(self.device, &depth)
+        self.depth_view = wgpu_native::wgpu_texture_create_view(self.depth, &WHOLE_TEXTURE)
     }
 
     /// Starts a frame on `window`, the one it was opened with, sized to it: after the window's own
@@ -896,7 +902,7 @@ impl Gpu {
         self.fit(window)
         self.frames = self.frames + 1
         let mut got = WGPUSurfaceTexture::INIT
-        wgpu_surface_get_current_texture(self.surface, &mut got)
+        wgpu_native::wgpu_surface_get_current_texture(self.surface, &mut got)
         // Not on screen (wgpu-native's `Occluded`), or out of date: nothing's drawn this frame.
         let ok = got.status == WGPUSurfaceGetCurrentTextureStatus::SuccessOptimal
             || got.status == WGPUSurfaceGetCurrentTextureStatus::SuccessSuboptimal
@@ -910,7 +916,7 @@ impl Gpu {
             let saving = self.screenshot_to.len > 0 && self.copyable
             if !saving && !self.hidden_drawn || self.width <= 0 { return }
             if self.hidden_width != self.width || self.hidden_height != self.height {
-                if self.hidden_width > 0 { wgpu_texture_release(self.hidden) }
+                if self.hidden_width > 0 { wgpu_native::wgpu_texture_release(self.hidden) }
                 let d = WGPUTextureDescriptor {
                     usage: WGPUTextureUsage::RenderAttachment | WGPUTextureUsage::CopySrc
                     dimension: WGPUTextureDimension::_2D
@@ -924,7 +930,7 @@ impl Gpu {
                     sample_count: 1
                     ..WGPUTextureDescriptor::INIT
                 }
-                self.hidden = wgpu_device_create_texture(self.device, &d)
+                self.hidden = wgpu_native::wgpu_device_create_texture(self.device, &d)
                 self.hidden_width = self.width
                 self.hidden_height = self.height
             }
@@ -934,7 +940,7 @@ impl Gpu {
         }
         self.frame = got.texture
         self.frame_copyable = self.copyable
-        self.view = wgpu_texture_create_view(got.texture, &WHOLE_TEXTURE)
+        self.view = wgpu_native::wgpu_texture_create_view(got.texture, &WHOLE_TEXTURE)
         self.cleared = false
         self.depth_cleared = false
     }
@@ -955,14 +961,14 @@ impl Gpu {
             self.screenshot_to = string::from("")
             self.save_frame(path)
         }
-        wgpu_texture_view_release(self.view)
+        wgpu_native::wgpu_texture_view_release(self.view)
         if self.offscreen {
             // Kept for the next frame the window can't show.
             self.offscreen = false
             return
         }
-        wgpu_surface_present(self.surface)
-        wgpu_texture_release(self.frame)
+        wgpu_native::wgpu_surface_present(self.surface)
+        wgpu_native::wgpu_texture_release(self.frame)
     }
 
     /// Draws every frame, the window seen or not: one it can't show (hidden, or the screen locked) is drawn to a texture of its own, which isn't shown. For
@@ -1011,7 +1017,7 @@ impl Gpu {
                 size: size as u64
                 ..WGPUBufferDescriptor::INIT
             }
-            let staging = wgpu_device_create_buffer(self.device, &d)
+            let staging = wgpu_native::wgpu_device_create_buffer(self.device, &d)
             let encoder = self.encoder()
             let from = WGPUTexelCopyTextureInfo {
                 texture: self.frame
@@ -1028,14 +1034,14 @@ impl Gpu {
                 ..WGPUTexelCopyBufferInfo::INIT
             }
             let extent = WGPUExtent3D { width, height, depth_or_array_layers: 1 }
-            wgpu_command_encoder_copy_texture_to_buffer(encoder, &from, &to, &extent)
+            wgpu_native::wgpu_command_encoder_copy_texture_to_buffer(encoder, &from, &to, &extent)
             self.send()
-            if !mapped(self.instance, self.device, staging, size) {
+            if !wgpu::mapped(self.instance, self.device, staging, size) {
                 self.say("the frame couldn't be read back")
-                wgpu_buffer_release(staging)
+                wgpu_native::wgpu_buffer_release(staging)
                 return
             }
-            let data = (wgpu_buffer_get_const_mapped_range(staging, 0, size) as *u8).many(size)
+            let data = (wgpu_native::wgpu_buffer_get_const_mapped_range(staging, 0, size) as *u8).many(size)
             let mut pixels: List<u32> = List::with_capacity((width * height) as usize)
             for y in 0..height {
                 for x in 0..width {
@@ -1049,8 +1055,8 @@ impl Gpu {
                     pixels.push(red | (green << 8) | (blue << 16) | (255 << 24))
                 }
             }
-            wgpu_buffer_unmap(staging)
-            wgpu_buffer_release(staging)
+            wgpu_native::wgpu_buffer_unmap(staging)
+            wgpu_native::wgpu_buffer_release(staging)
             let frame = image::Image::from_rgba8(width as i32, height as i32, pixels.as_slice())
             frame.save_png(path) else e => self.say("couldn't save the frame as {path}: {e}")
         }
@@ -1097,11 +1103,14 @@ impl Gpu {
         self.end_computing()
         self.end_rendering()
         if !self.has_pending {
-            self.pending = wgpu_device_create_command_encoder(self.device, &WGPUCommandEncoderDescriptor::INIT)
+            self.pending = wgpu_native::wgpu_device_create_command_encoder(
+                self.device
+                &WGPUCommandEncoderDescriptor::INIT
+            )
             self.has_pending = true
             // The groups still open when what was recorded was sent (`send`), opened again.
             for name in self.groups.as_slice() {
-                wgpu_command_encoder_push_debug_group(
+                wgpu_native::wgpu_command_encoder_push_debug_group(
                     self.pending
                     WGPUStringView { data: name.c_str, length: name.len }
                 )
@@ -1119,7 +1128,7 @@ impl Gpu {
             let mut descriptor = WGPUComputePassDescriptor::INIT
             let writes = if self.spanning { self.span_writes() } else { WGPUPassTimestampWrites::INIT }
             if self.spanning { descriptor.timestamp_writes = &writes as * }
-            self.computing = wgpu_command_encoder_begin_compute_pass(encoder, &descriptor)
+            self.computing = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &descriptor)
             self.has_computing = true
         }
         self.computing
@@ -1131,7 +1140,9 @@ impl Gpu {
         self.span_begun = true
         WGPUPassTimestampWrites {
             query_set: self.span_queries
-            beginning_of_pass_write_index: if first { self.span_first } else { WGPU_QUERY_SET_INDEX_UNDEFINED }
+            beginning_of_pass_write_index: if first { self.span_first } else {
+                wgpu_native::WGPU_QUERY_SET_INDEX_UNDEFINED
+            }
             end_of_pass_write_index: self.span_first + 1
             ..WGPUPassTimestampWrites::INIT
         }
@@ -1157,8 +1168,8 @@ impl Gpu {
     fn end_rendering(&mut self) {
         if self.has_rendering {
             self.has_rendering = false
-            wgpu_render_pass_encoder_end(self.rendering)
-            wgpu_render_pass_encoder_release(self.rendering)
+            wgpu_native::wgpu_render_pass_encoder_end(self.rendering)
+            wgpu_native::wgpu_render_pass_encoder_release(self.rendering)
         }
     }
 
@@ -1168,7 +1179,10 @@ impl Gpu {
     pub fn begin_group(&mut self, name: string) {
         return if !self.grouping
         let encoder = self.encoder()
-        wgpu_command_encoder_push_debug_group(encoder, WGPUStringView { data: name.c_str, length: name.len })
+        wgpu_native::wgpu_command_encoder_push_debug_group(
+            encoder
+            WGPUStringView { data: name.c_str, length: name.len }
+        )
         self.groups.push(name)
     }
 
@@ -1176,7 +1190,7 @@ impl Gpu {
     pub fn end_group(&mut self) {
         return if self.groups.len == 0
         let encoder = self.encoder()
-        wgpu_command_encoder_pop_debug_group(encoder)
+        wgpu_native::wgpu_command_encoder_pop_debug_group(encoder)
         self.groups.pop()
     }
 
@@ -1184,8 +1198,8 @@ impl Gpu {
     fn end_computing(&mut self) {
         if self.has_computing {
             self.has_computing = false
-            wgpu_compute_pass_encoder_end(self.computing)
-            wgpu_compute_pass_encoder_release(self.computing)
+            wgpu_native::wgpu_compute_pass_encoder_end(self.computing)
+            wgpu_native::wgpu_compute_pass_encoder_release(self.computing)
         }
     }
 
@@ -1200,7 +1214,7 @@ impl Gpu {
             self.send()
             at = 0
         }
-        memcpy(self.ring_data.as_slice_mut() as * + at, words, size)
+        wgpu::memcpy(self.ring_data.as_slice_mut() as * + at, words, size)
         self.ring_used = at + size
         at as u32
     }
@@ -1218,19 +1232,19 @@ impl Gpu {
         let slot = self.counted_used
         self.counted_used += 1
         let words = [count, 0, first, 0, 0]
-        memcpy(self.counted_data.as_slice_mut() as * + slot * COUNTED_WORDS * 4, &words as *, COUNTED_WORDS * 4)
+        wgpu::memcpy(self.counted_data.as_slice_mut() as * + slot * COUNTED_WORDS * 4, &words as *, COUNTED_WORDS * 4)
         let offset = (slot * COUNTED_WORDS * 4) as u64
         let encoder = self.encoder()
-        wgpu_command_encoder_copy_buffer_to_buffer(encoder, from, 0, self.counted, offset + 4, 4)
+        wgpu_native::wgpu_command_encoder_copy_buffer_to_buffer(encoder, from, 0, self.counted, offset + 4, 4)
         Times { instances: 1, counted: true, offset }
     }
 
     /// Draws `count` indices from `first` of what's bound to `pass`, `times` times.
     mod fn draw_indexed(&self, pass: WGPURenderPassEncoderImpl, count: u32, first: u32, times: Times) {
         if times.counted {
-            wgpu_render_pass_encoder_draw_indexed_indirect(pass, self.counted, times.offset)
+            wgpu_native::wgpu_render_pass_encoder_draw_indexed_indirect(pass, self.counted, times.offset)
         } else {
-            wgpu_render_pass_encoder_draw_indexed(pass, count, times.instances, first, 0, 0)
+            wgpu_native::wgpu_render_pass_encoder_draw_indexed(pass, count, times.instances, first, 0, 0)
         }
     }
 
@@ -1238,13 +1252,19 @@ impl Gpu {
     /// was recorded, before anything sent after.
     pub fn send(&mut self) {
         if self.ring_used > 0 {
-            wgpu_queue_write_buffer(self.queue, self.ring, 0, self.ring_data.as_slice() as *, self.ring_used)
+            wgpu_native::wgpu_queue_write_buffer(
+                self.queue
+                self.ring
+                0
+                self.ring_data.as_slice() as *
+                self.ring_used
+            )
             @if PROFILING { som::profile::sent("uniforms", self.ring_used) }
             self.ring_used = 0
         }
         if self.counted_used > 0 {
             let bytes = self.counted_used * COUNTED_WORDS * 4
-            wgpu_queue_write_buffer(self.queue, self.counted, 0, self.counted_data.as_slice() as *, bytes)
+            wgpu_native::wgpu_queue_write_buffer(self.queue, self.counted, 0, self.counted_data.as_slice() as *, bytes)
             self.counted_used = 0
         }
         if !self.has_pending {
@@ -1259,14 +1279,14 @@ impl Gpu {
         }
         // What's sent has every group it opened closed: those still open are opened again in what's recorded next (`encoder`).
         for _ in self.groups.as_slice() {
-            wgpu_command_encoder_pop_debug_group(self.pending)
+            wgpu_native::wgpu_command_encoder_pop_debug_group(self.pending)
         }
         self.has_pending = false
         self.passes = 0
-        let commands = wgpu_command_encoder_finish(self.pending, &WGPUCommandBufferDescriptor::INIT)
-        wgpu_queue_submit(self.queue, 1, &commands)
-        wgpu_command_buffer_release(commands)
-        wgpu_command_encoder_release(self.pending)
+        let commands = wgpu_native::wgpu_command_encoder_finish(self.pending, &WGPUCommandBufferDescriptor::INIT)
+        wgpu_native::wgpu_queue_submit(self.queue, 1, &commands)
+        wgpu_native::wgpu_command_buffer_release(commands)
+        wgpu_native::wgpu_command_encoder_release(self.pending)
         self.map_readings()
     }
 
@@ -1274,20 +1294,20 @@ impl Gpu {
     fn map_readings(&mut self) {
         for i in 0..self.readings.len {
             let slot = self.readings[i]
-            if slot.state != READ_RECORDED {
+            if slot.state != wgpu::READ_RECORDED {
                 continue
             }
-            self.readings[i].state = READ_MAPPING
+            self.readings[i].state = wgpu::READ_MAPPING
             let asked = WGPUBufferMapCallbackInfo {
                 mode: WGPUCallbackMode::AllowProcessEvents
                 callback: (status, message, slot, unused) => {
                     let s = (slot as *ReadSlot).at_mut()
-                    s.state = if status == WGPUMapAsyncStatus::Success { READ_DONE } else { READ_FAILED }
+                    s.state = if status == WGPUMapAsyncStatus::Success { wgpu::READ_DONE } else { wgpu::READ_FAILED }
                 }
                 userdata1: &mut self.readings[i] as *
                 ..WGPUBufferMapCallbackInfo::INIT
             }
-            wgpu_buffer_map_async(slot.staging, WGPUMapMode::Read, 0, slot.size, asked)
+            wgpu_native::wgpu_buffer_map_async(slot.staging, WGPUMapMode::Read, 0, slot.size, asked)
         }
     }
 }
@@ -1313,7 +1333,7 @@ fn counted_slots(device: WGPUDeviceImpl) -> WGPUBufferImpl {
         size: (MOST_COUNTED * COUNTED_WORDS * 4) as u64
         ..WGPUBufferDescriptor::INIT
     }
-    wgpu_device_create_buffer(device, &d)
+    wgpu_native::wgpu_device_create_buffer(device, &d)
 }
 
 fn uniform_ring(device: WGPUDeviceImpl) -> WGPUBufferImpl {
@@ -1322,30 +1342,30 @@ fn uniform_ring(device: WGPUDeviceImpl) -> WGPUBufferImpl {
         size: RING_BYTES as u64
         ..WGPUBufferDescriptor::INIT
     }
-    wgpu_device_create_buffer(device, &d)
+    wgpu_native::wgpu_device_create_buffer(device, &d)
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
         @if !WEB {
             for s in &self.accelerated {
-                for blas in &s.blases if blas != null() {
+                for blas in &s.blases if blas != mem::null() {
                     wgpuBlasRelease(blas)
                 }
-                if s.tlas != null() {
+                if s.tlas != mem::null() {
                     wgpuTlasRelease(s.tlas)
                 }
             }
         }
         for i in 0..self.views.len {
             if i < self.loaded && !self.texture_freed[i] {
-                wgpu_texture_view_release(self.views[i])
+                wgpu_native::wgpu_texture_view_release(self.views[i])
                 if !self.layer_view[i] {
-                    wgpu_texture_release(self.textures[i])
+                    wgpu_native::wgpu_texture_release(self.textures[i])
                 }
             }
             if i < self.buffer_count && self.buffer_sizes[i] > 0 {
-                wgpu_buffer_release(self.buffers[i])
+                wgpu_native::wgpu_buffer_release(self.buffers[i])
             }
         }
     }
