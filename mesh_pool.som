@@ -1,0 +1,315 @@
+//! The buffers every mesh is in: the corners of all meshes whose corners are as many bytes in one, and the indices of all of them in another, each
+//! mesh a stretch of both. So going from one mesh to the next binds nothing, and one call can draw many.
+
+use som::gpu
+
+/// How big a pool starts, and to how many bytes it doubles when it's full; past that it grows by half.
+@const FIRST_BYTES: u64 = 262144
+@const DOUBLED_TO: u64 = 67108864
+
+/// `count` items of a pool, from `first`.
+@Copy
+mod struct Stretch { mod pool: usize, mod first: usize, mod count: usize }
+
+/// A buffer meshes share, of items `stride` bytes each: corners, or indices.
+struct Pool {
+    buffer: WGPUBufferImpl
+    stride: usize
+    indices: bool
+    /// How many items it has room for.
+    room: usize
+    /// The stretches nothing is in, in order, no two of them touching.
+    free: List<Stretch>
+}
+
+/// The pools of one `Gpu`, in a place that stays where it is: a `Mesh` gives back its stretches there when it goes.
+mod struct MeshPools {
+    pools: List<Pool>
+    /// The stretches given back since what's recorded was last sent. A draw recorded before may read them, and what's written to a buffer is
+    /// written before all that's recorded: so nothing else is in them until that's sent.
+    waiting: List<Stretch>
+}
+
+mod fn no_pools() -> *MeshPools {
+    let mut table = mem::null<MeshPools>().many(0)
+    table.resize(1)
+    table.put(0, MeshPools { pools: List::empty(), waiting: List::empty() })
+    table as *MeshPools
+}
+
+impl Pool {
+    /// The first free stretch `count` items fit in, if one does.
+    fn take(&mut self, count: usize) -> usize? {
+        for i in 0..self.free.len {
+            let free = self.free[i]
+            if free.count < count { continue }
+            if free.count == count {
+                let _all = self.free.remove(i)
+            } else {
+                self.free[i] = Stretch { first: free.first + count, count: free.count - count, ..free }
+            }
+            return free.first
+        }
+        none
+    }
+
+    /// Has `back` free again, one with those it touches.
+    fn give(&mut self, back: Stretch) {
+        // The first one after it, found by halves: a scene gives back thousands.
+        let mut at = 0
+        let mut end = self.free.len
+        while at < end {
+            let middle = at + (end - at) / 2
+            let there = self.free.get(middle) else break
+            if there.first < back.first { at = middle + 1 } else { end = middle }
+        }
+        let mut whole = back
+        if at < self.free.len && whole.first + whole.count == self.free[at].first {
+            whole.count += self.free[at].count
+            let _joined = self.free.remove(at)
+        }
+        if at > 0 && at - 1 < self.free.len && self.free[at - 1].first + self.free[at - 1].count == whole.first {
+            self.free[at - 1].count += whole.count
+            return
+        }
+        self.free.insert(at, whole)
+    }
+
+    fn unused(&self) -> u64 {
+        let mut items = 0
+        for free in &self.free { items += free.count }
+        (items * self.stride) as u64
+    }
+}
+
+impl MeshPools {
+    /// Gives `back` to its pool, once what's recorded is sent.
+    mod fn let_go(&mut self, back: Stretch) {
+        if back.count > 0 { self.waiting.push(back) }
+    }
+
+    /// Has the stretches given back free: what was recorded when they were is sent.
+    mod fn sent(&mut self) {
+        for back in &self.waiting.copied() {
+            let pool = self.pools.get_mut(back.pool) else continue
+            pool.give(back)
+        }
+        self.waiting.clear()
+    }
+
+    /// The buffer of pool `at`.
+    mod fn buffer(&self, at: usize) -> WGPUBufferImpl = (
+        self.pools.get(at) else panic("a mesh of another `Gpu`")
+    ).buffer
+
+    /// How many bytes no mesh is in.
+    mod fn unused(&self) -> u64 {
+        let mut bytes: u64 = 0
+        for pool in &self.pools { bytes += pool.unused() }
+        for back in &self.waiting {
+            let pool = self.pools.get(back.pool) else continue
+            bytes += (back.count * pool.stride) as u64
+        }
+        bytes
+    }
+
+    /// Lets go of the buffers, with the `Gpu`. A mesh dropped after still finds the place.
+    mod fn release(&mut self) {
+        for pool in &self.pools { wgpu_native::wgpu_buffer_release(pool.buffer) }
+        self.pools.clear()
+        self.waiting.clear()
+    }
+}
+
+/// The most bytes a pool grows to: how long a buffer the GPU has. A mesh that's more is asked for all the same, and wgpu says what it is.
+fn most_bytes(device: WGPUDeviceImpl) -> u64 {
+    @if WEB {
+        return 268435456
+    } else {
+        let mut limits = WGPULimits::INIT
+        wgpu_native::wgpu_device_get_limits(device, &mut limits)
+        return limits.max_buffer_size
+    }
+}
+
+impl Gpu {
+    /// Puts the `count` items at `from`, `stride` bytes each, in a pool of such, of indices or of corners.
+    mod fn pooled(&mut self, from: *, count: usize, stride: usize, indices: bool) -> Stretch {
+        let bytes = count * stride
+        if bytes == 0 { return Stretch { pool: 0, first: 0, count: 0 } }
+        let stretch = self.stretch_for(count, stride, indices)
+        let buffer = self.pools.at().buffer(stretch.pool)
+        wgpu_native::wgpu_queue_write_buffer(self.queue, buffer, (stretch.first * stride) as u64, from, bytes)
+        stretch
+    }
+
+    fn stretch_for(&mut self, count: usize, stride: usize, indices: bool) -> Stretch {
+        let pools = self.pools.at_mut()
+        // Nothing's recorded that reads what was given back.
+        if !self.has_pending { pools.sent() }
+        let there = taken(pools, count, stride, indices)
+        if there { return there }
+        if pools.waiting.len > 0 {
+            self.send()
+            let there = taken(pools, count, stride, indices)
+            if there { return there }
+        }
+        self.grow(count, stride, indices)
+        taken(pools, count, stride, indices) else panic("no room for a mesh")
+    }
+
+    /// Makes room for `count` more items: the last pool of such made bigger, or if it can't be, another.
+    fn grow(&mut self, count: usize, stride: usize, indices: bool) {
+        if self.widen(count, stride, indices) { return }
+        let pools = self.pools.at_mut()
+        let room = ((count * stride).max(FIRST_BYTES as usize) + stride - 1) / stride.max(1)
+        let mut free: List<Stretch> = List::empty()
+        free.push(Stretch { pool: pools.pools.len, first: 0, count: room })
+        pools.pools.push(Pool { buffer: pool_buffer(self.device, room * stride, indices), stride, indices, room, free })
+    }
+
+    /// Makes the last pool of such bigger, by `count` items at least, and says whether it could.
+    fn widen(&mut self, count: usize, stride: usize, indices: bool) -> bool {
+        let pools = self.pools.at_mut()
+        let mut at = pools.pools.len
+        for pool, i in pools.pools.as_slice() if pool.stride == stride && pool.indices == indices { at = i }
+        let pool = pools.pools.get_mut(at) else return false
+        let needed = (count * stride) as u64
+        let held = (pool.room * stride) as u64
+        let more = if held < DOUBLED_TO { held } else { held / 2 }
+        let wanted = (held + more.max(needed)).min(most_bytes(self.device))
+        if wanted < held + needed { return false }
+        let room = wanted as usize / stride.max(1)
+        let bigger = pool_buffer(self.device, room * stride, indices)
+        let encoder = self.encoder()
+        // What a copy takes is a multiple of 4 bytes, as each buffer is.
+        wgpu_native::wgpu_command_encoder_copy_buffer_to_buffer(encoder, pool.buffer, 0, bigger, 0, (held + 3) / 4 * 4)
+        // What's written to it from here on comes after the copy. What's recorded draws from the one before, which wgpu keeps until it has.
+        self.send()
+        wgpu_native::wgpu_buffer_release(pool.buffer)
+        pool.buffer = bigger
+        pool.give(Stretch { pool: at, first: pool.room, count: room - pool.room })
+        pool.room = room
+        true
+    }
+}
+
+fn taken(pools: &mut MeshPools, count: usize, stride: usize, indices: bool) -> Stretch? {
+    for pool, i in pools.pools.as_slice_mut() if pool.stride == stride && pool.indices == indices {
+        let first = pool.take(count) else continue
+        return Stretch { pool: i, first, count }
+    }
+    none
+}
+
+fn pool_buffer(device: WGPUDeviceImpl, bytes: usize, indices: bool) -> WGPUBufferImpl {
+    let d = WGPUBufferDescriptor {
+        usage: (if indices { WGPUBufferUsage::Index } else { WGPUBufferUsage::Vertex })
+            | WGPUBufferUsage::CopyDst
+            | WGPUBufferUsage::CopySrc
+        size: ((bytes + 3) / 4 * 4) as u64
+        ..WGPUBufferDescriptor::INIT
+    }
+    wgpu_native::wgpu_device_create_buffer(device, &d)
+}
+
+@Copy
+struct TestCorner { mod position: Vec2 }
+
+@Copy
+struct TestPassed { mod number: u32 }
+
+struct TestNumber { number: u32 }
+
+fn test_corner(c: TestCorner, u: &TestNumber) -> gpu::Vertex<TestPassed> = gpu::Vertex {
+    position: vec4(c.position, 0.0, 1.0)
+    passed: TestPassed { number: u.number }
+}
+
+fn test_number(p: TestPassed, u: &TestNumber) -> TestPassed = p
+
+/// A quad over all that's drawn to if `whole`, else one over its left half.
+fn test_quad(gpu: &mut Gpu, whole: bool) -> Mesh<TestCorner> {
+    let right = if whole { 1.0 } else { 0.0 }
+    let corners = [
+        TestCorner { position: vec2(-1.0, -1.0) }
+        TestCorner { position: vec2(right, -1.0) }
+        TestCorner { position: vec2(right, 1.0) }
+        TestCorner { position: vec2(-1.0, 1.0) }
+    ]
+    gpu.mesh(&corners, &[0, 1, 2, 0, 2, 3])
+}
+
+@test
+fn a_mesh_is_drawn_from_its_own_stretch() {
+    let mut gpu = Gpu::headless()
+    let mut material = Material::new(test_corner, test_number)
+    let mut image: gpu::Image<TestPassed> = gpu.image(4, 1)
+    let half = test_quad(&mut gpu, false)
+    // The nearer of two as near is the first.
+    material.draw(&mut gpu, &mut image, &half, TestNumber { number: 2 })
+    // More than the first pool holds: it grows after what's recorded draws from it.
+    let mut kept: List<Mesh<TestCorner>> = List::empty()
+    for _ in 0..12000 { kept.push(test_quad(&mut gpu, true)) }
+    let last = kept.get(kept.len - 1) else panic("none were made")
+    assert(last.corners.first == 12000 * 4)
+    material.draw(&mut gpu, &mut image, last, TestNumber { number: 1 })
+    let mut back: [TestPassed; 4] = mem::zeroed()
+    gpu.read(&image, &mut back)
+    assert(back[0].number == 2 && back[3].number == 1)
+    // And drawn as often as the GPU counted, which has where the mesh is in it.
+    let mut counts: gpu::Atomic<u32> = gpu.atomics(1)
+    gpu.clear(&mut counts)
+    gpu.each(1, (i) => { if i < counts.len { counts.add(i, 1) } })
+    let mut counted: gpu::Image<TestPassed> = gpu.image(4, 1)
+    material.draw_counted(&mut gpu, &mut counted, last, TestNumber { number: 3 }, &counts)
+    gpu.read(&counted, &mut back)
+    assert(back[0].number == 3 && back[3].number == 3)
+}
+
+@test
+fn a_mesh_let_go_is_still_drawn_where_it_was_recorded() {
+    let mut gpu = Gpu::headless()
+    let mut material = Material::new(test_corner, test_number)
+    let mut image: gpu::Image<TestPassed> = gpu.image(4, 1)
+    if true {
+        let whole = test_quad(&mut gpu, true)
+        material.draw(&mut gpu, &mut image, &whole, TestNumber { number: 7 })
+    }
+    // As big, so it'd be in the place of the first, were that free already.
+    let half = test_quad(&mut gpu, false)
+    let mut back: [TestPassed; 4] = mem::zeroed()
+    gpu.read(&image, &mut back)
+    assert(back[0].number == 7 && back[3].number == 7)
+    assert(gpu.pools.at().unused() > 0)
+}
+
+/// How many free stretches there are.
+fn pieces(pools: &MeshPools) -> usize {
+    let mut all = 0
+    for pool in &pools.pools { all += pool.free.len }
+    all
+}
+
+@test
+fn stretches_given_back_are_one_again() {
+    let mut pools = MeshPools { pools: List::empty(), waiting: List::empty() }
+    let mut free: List<Stretch> = List::empty()
+    free.push(Stretch { pool: 0, first: 0, count: 100 })
+    pools.pools.push(Pool { buffer: mem::zeroed(), stride: 4, indices: true, room: 100, free })
+    let a = taken(&mut pools, 10, 4, true) else panic("no room")
+    let b = taken(&mut pools, 20, 4, true) else panic("no room")
+    let c = taken(&mut pools, 70, 4, true) else panic("no room")
+    assert(a.first == 0 && b.first == 10 && c.first == 30)
+    assert(taken(&mut pools, 1, 4, true) == none)
+    pools.let_go(a)
+    pools.let_go(c)
+    // Not until it's sent.
+    assert(taken(&mut pools, 1, 4, true) == none)
+    pools.sent()
+    assert(pieces(&pools) == 2)
+    pools.let_go(b)
+    pools.sent()
+    assert(pieces(&pools) == 1)
+    assert(pools.unused() == 400)
+}

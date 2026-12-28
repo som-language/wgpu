@@ -73,12 +73,15 @@ mod fn attributes<T>() -> Array<WGPUVertexAttribute, MOST_ATTRIBUTES> {
     attributes
 }
 
-/// Corners of `T`s on the GPU, and the triangles made of them: three indices each.
+/// Corners of `T`s on the GPU, and the triangles made of them: three indices each. Each is a stretch of a buffer that meshes share (`MeshPools`).
 pub struct Mesh<T> {
-    mod vertices: WGPUBufferImpl
+    mod corners: Stretch
+    mod indices: Stretch
+    /// The buffer of its corners, if it has one of its own: a mesh kernels move (`moving_mesh`).
+    mod own: WGPUBufferImpl?
     mod vertex_bytes: u64
-    mod indices: WGPUBufferImpl
     mod index_count: u32
+    pools: *MeshPools
     /// What it takes, and who counts it (`Gpu::memory`): the owner it was made for, in `live`.
     bytes: u64
     owner: u32
@@ -90,8 +93,11 @@ impl Drop for Mesh {
         let tally = self.live.many(wgpu::MAX_OWNERS)
         let cell = tally.at_mut((self.owner as usize).min(wgpu::MAX_OWNERS - 1))
         *cell = *cell - self.bytes
-        wgpu_native::wgpu_buffer_release(self.vertices)
-        wgpu_native::wgpu_buffer_release(self.indices)
+        let own = self.own
+        if own { wgpu_native::wgpu_buffer_release(own) }
+        let pools = self.pools.at_mut()
+        pools.let_go(self.corners)
+        pools.let_go(self.indices)
     }
 }
 
@@ -108,43 +114,44 @@ impl Gpu {
         if bytes != mesh.vertex_bytes || bytes == 0 { return }
         // After what's recorded, which may draw what it held before.
         self.send()
-        wgpu_native::wgpu_queue_write_buffer(self.queue, mesh.vertices, 0, vertices as *, bytes as usize)
+        let buffer = mesh.own else self.pools.at().buffer(mesh.corners.pool)
+        let at = (mesh.corners.first * mem::size_of<T>()) as u64
+        wgpu_native::wgpu_queue_write_buffer(self.queue, buffer, at, vertices as *, bytes as usize)
         @if PROFILING { som::profile::sent("meshes", bytes as usize) }
     }
 
     /// `mesh` for corners and indices a C library gave: `vertex_count` `T`s at `vertices` and
     /// `index_count` indices at `indices`.
-    pub fn mesh_raw<T>(
-        &mut self
-        vertices: *
-        vertex_count: usize
-        indices: *
-        index_count: usize
-    ) -> Mesh<T> = self.mesh_used(
-        vertices
-        vertex_count
-        indices
-        index_count
-        WGPUBufferUsage::Vertex | WGPUBufferUsage::CopyDst
-    )
+    pub fn mesh_raw<T>(&mut self, vertices: *, vertex_count: usize, indices: *, index_count: usize) -> Mesh<T> {
+        let corners = self.pooled(vertices, vertex_count, mem::size_of<T>(), false)
+        self.mesh_of(corners, none, vertex_count, indices, index_count)
+    }
 
     /// `vertices` and the triangles made of them, as `mesh` makes them, and its corners as a buffer kernels change where they are (`update`): a mesh worked out on the GPU each frame (a garment's cloth), drawn as
     /// it is, with nothing copied from the CPU. The two are one buffer on the GPU, which each keeps.
     pub fn moving_mesh<T>(&mut self, vertices: &[T], indices: &[u32]) -> (Mesh<T>, gpu::Buffer<T>) {
-        let mesh: Mesh<T> = self.mesh_used(
-            vertices as *
-            vertices.len
-            indices as *
-            indices.len
-            WGPUBufferUsage::Vertex | self.storage
-        )
         if self.buffer_count >= wgpu::MAX_LOADED {
             panic("too many buffers")
         }
         let at = self.buffer_count
+        let bytes = vertices.len * mem::size_of<T>()
+        let descriptor = WGPUBufferDescriptor {
+            usage: WGPUBufferUsage::Vertex | self.storage
+            size: bytes.max(4) as u64
+            ..WGPUBufferDescriptor::INIT
+        }
+        let own = wgpu_native::wgpu_device_create_buffer(self.device, &descriptor)
+        wgpu_native::wgpu_queue_write_buffer(self.queue, own, 0, vertices as *, bytes)
+        let mesh: Mesh<T> = self.mesh_of(
+            Stretch { pool: 0, first: 0, count: 0 }
+            own
+            vertices.len
+            indices as *
+            indices.len
+        )
         // The buffer's second keeper: each lets it go.
-        wgpu_native::wgpu_buffer_add_ref(mesh.vertices)
-        self.buffers[at] = mesh.vertices
+        wgpu_native::wgpu_buffer_add_ref(own)
+        self.buffers[at] = own
         self.buffer_sizes[at] = mesh.vertex_bytes.max(4)
         self.buffer_kind[at] = self.making
         self.buffer_owner[at] = self.owner
@@ -153,44 +160,60 @@ impl Gpu {
         return (mesh, corners)
     }
 
-    /// `mesh_raw` with its corners' buffer made for `usage`.
-    fn mesh_used<T>(
+    /// The mesh of `vertex_count` corners, at `corners` or in a buffer of their `own`, and `index_count` indices at `indices`.
+    fn mesh_of<T>(
         &mut self
-        vertices: *
+        corners: Stretch
+        own: WGPUBufferImpl?
         vertex_count: usize
         indices: *
         index_count: usize
-        usage: WGPUBufferUsage
     ) -> Mesh<T> {
         let vertex_bytes = (vertex_count * mem::size_of<T>()) as u64
-        let index_bytes = (index_count * 4) as u64
-        let vertex_descriptor = WGPUBufferDescriptor {
-            usage
-            size: if vertex_bytes < 4 { 4 } else { vertex_bytes }
-            ..WGPUBufferDescriptor::INIT
-        }
-        let vertex_buffer = wgpu_native::wgpu_device_create_buffer(self.device, &vertex_descriptor)
-        wgpu_native::wgpu_queue_write_buffer(self.queue, vertex_buffer, 0, vertices, vertex_bytes as usize)
-        let index_descriptor = WGPUBufferDescriptor {
-            usage: WGPUBufferUsage::Index | WGPUBufferUsage::CopyDst
-            size: if index_bytes < 4 { 4 } else { index_bytes }
-            ..WGPUBufferDescriptor::INIT
-        }
-        let index_buffer = wgpu_native::wgpu_device_create_buffer(self.device, &index_descriptor)
-        wgpu_native::wgpu_queue_write_buffer(self.queue, index_buffer, 0, indices, index_bytes as usize)
-        @if PROFILING { som::profile::sent("meshes", (vertex_bytes + index_bytes) as usize) }
-        let made = vertex_bytes + index_bytes
+        let order = self.pooled(indices, index_count, 4, true)
+        let made = vertex_bytes + (index_count * 4) as u64
+        @if PROFILING { som::profile::sent("meshes", made as usize) }
         let tally = self.live_meshes.many(wgpu::MAX_OWNERS)
         let cell = tally.at_mut((self.owner as usize).min(wgpu::MAX_OWNERS - 1))
         *cell = *cell + made
         Mesh {
-            vertices: vertex_buffer
+            corners
+            indices: order
+            own
             vertex_bytes
-            indices: index_buffer
             index_count: index_count as u32
+            pools: self.pools
             bytes: made
             owner: self.owner
             live: self.live_meshes
+        }
+    }
+
+    /// Draws `count` indices of `mesh` from its `first`, `times` times, with what's bound to `pass`.
+    mod fn draw_mesh<T>(&self, pass: WGPURenderPassEncoderImpl, mesh: &Mesh<T>, first: u32, count: u32, times: Times) {
+        let pools = self.pools.at()
+        let corners = mesh.own else pools.buffer(mesh.corners.pool)
+        let order = pools.buffer(mesh.indices.pool)
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, corners, 0, wgpu_native::WGPU_WHOLE_SIZE)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
+            pass
+            order
+            WGPUIndexFormat::Uint32
+            0
+            wgpu_native::WGPU_WHOLE_SIZE
+        )
+        if times.counted {
+            wgpu_native::wgpu_render_pass_encoder_draw_indexed_indirect(pass, self.counted, times.offset)
+        } else {
+            let from = mesh.indices.first as u32 + first
+            wgpu_native::wgpu_render_pass_encoder_draw_indexed(
+                pass
+                count
+                times.instances
+                from
+                mesh.corners.first as i32
+                0
+            )
         }
     }
 }

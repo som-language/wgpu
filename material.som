@@ -620,7 +620,8 @@ impl Material {
         if count == 0 {
             return
         }
-        let times = gpu.times(first, count, instances, counted)
+        let from = mesh.indices.first as u32 + first
+        let times = gpu.times(from, count, mesh.corners.first as u32, instances, counted)
         match place {
             Place::Screen => {
                 let (width, height) = (gpu.width as u32, gpu.height as u32)
@@ -697,18 +698,7 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
         wgpu_native::wgpu_render_pass_encoder_end(pass)
         wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
@@ -784,18 +774,7 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
         wgpu_native::wgpu_render_pass_encoder_end(pass)
         wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
@@ -858,18 +837,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
     }
 
     fn draw_inner(
@@ -919,19 +887,8 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_scissor_rect(pass, x, y, width, height)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, count, first, times)
+        self.record(gpu, pass, group, offset, mesh, first, count, times)
     }
 
     /// Drawn to an image of `items`: what each of its fields is drawn to, the first time; one
@@ -998,18 +955,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
     }
 
     fn draw_to<T>(
@@ -1091,18 +1037,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
     }
 
     /// Drawn to a struct of targets: what each field of what's drawn is, and the format of the texture it goes to, the first time; one
@@ -1155,6 +1090,24 @@ impl Material {
                 }
             }
         }
+    }
+
+    /// Records into `pass` the draw of `count` indices of `mesh` from its `first`, with `group` and its uniforms at `offset`.
+    fn record(
+        &self
+        gpu: &mut Gpu
+        pass: WGPURenderPassEncoderImpl
+        group: WGPUBindGroupImpl
+        offset: u32
+        mesh: &Mesh<A>
+        first: u32
+        count: u32
+        times: Times
+    ) {
+        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
+        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
+        self.bindings.bind_shared(gpu, pass)
+        gpu.draw_mesh(pass, mesh, first, count, times)
     }
 
     /// Draws to each texture of `set` and its depth map.
@@ -1248,18 +1201,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
-        wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        self.bindings.bind_shared(gpu, pass)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            mesh.indices
-            WGPUIndexFormat::Uint32
-            0
-            mesh.index_count as u64 * 4
-        )
-        gpu.draw_indexed(pass, mesh.index_count, 0, times)
+        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
     }
 
     /// Makes the versions of it that `all` would be drawn with (`@variant`), several at once, and waits for them, so that each is drawn with from the start: now, or along with its first draw, as until then what it's drawn into isn't known. One that isn't made first is made while the program goes on, drawn until then with one that has every way's code, which is slower.

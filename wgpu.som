@@ -273,6 +273,8 @@ pub struct Gpu {
     making: u32
     /// The bytes of the meshes that are alive for each owner, in a place that stays where it is (a `Mesh` frees its own, and says so there when it goes).
     live_meshes: *u64
+    /// The buffers the meshes are in.
+    mod pools: *MeshPools
     /// Counted up each `frame`: an image's first draw in one clears it.
     mod frames: u32
     /// Where the frame being drawn is saved when it's shown, as a picture, `screenshot`: `""` if
@@ -737,6 +739,7 @@ impl Gpu {
             owner: 0
             making: wgpu::MEMORY_BUFFERS
             live_meshes: wgpu::zeroed_tally()
+            pools: wgpu::no_pools()
             frames: 0
             screenshot_to: string::from("")
             offscreen: false
@@ -1231,10 +1234,10 @@ impl Gpu {
         at as u32
     }
 
-    /// How many times a draw of `count` indices from `first` is drawn: `instances`, or, with
+    /// How many times a draw of `count` indices from `first`, of corners from `base`, is drawn: `instances`, or, with
     /// `from`, a storage buffer, as many as its first `u32` says when the GPU gets to the draw.
     /// That's copied into a slot of `counted` by the GPU, recorded now, before the draw's pass.
-    mod fn times(&mut self, first: u32, count: u32, instances: u32, from: WGPUBufferImpl?) -> Times {
+    mod fn times(&mut self, first: u32, count: u32, base: u32, instances: u32, from: WGPUBufferImpl?) -> Times {
         if !from {
             return Times { instances, counted: false, offset: 0 }
         }
@@ -1243,21 +1246,12 @@ impl Gpu {
         }
         let slot = self.counted_used
         self.counted_used += 1
-        let words = [count, 0, first, 0, 0]
+        let words = [count, 0, first, base, 0]
         wgpu::memcpy(self.counted_data.as_slice_mut() as * + slot * COUNTED_WORDS * 4, &words as *, COUNTED_WORDS * 4)
         let offset = (slot * COUNTED_WORDS * 4) as u64
         let encoder = self.encoder()
         wgpu_native::wgpu_command_encoder_copy_buffer_to_buffer(encoder, from, 0, self.counted, offset + 4, 4)
         Times { instances: 1, counted: true, offset }
-    }
-
-    /// Draws `count` indices from `first` of what's bound to `pass`, `times` times.
-    mod fn draw_indexed(&self, pass: WGPURenderPassEncoderImpl, count: u32, first: u32, times: Times) {
-        if times.counted {
-            wgpu_native::wgpu_render_pass_encoder_draw_indexed_indirect(pass, self.counted, times.offset)
-        } else {
-            wgpu_native::wgpu_render_pass_encoder_draw_indexed(pass, count, times.instances, first, 0, 0)
-        }
     }
 
     /// Sends what's recorded, its uniforms written first: the GPU runs it, in the order it
@@ -1280,6 +1274,7 @@ impl Gpu {
             self.counted_used = 0
         }
         if !self.has_pending {
+            self.pools.at_mut().sent()
             return
         }
         self.end_computing()
@@ -1299,6 +1294,7 @@ impl Gpu {
         wgpu_native::wgpu_queue_submit(self.queue, 1, &commands)
         wgpu_native::wgpu_command_buffer_release(commands)
         wgpu_native::wgpu_command_encoder_release(self.pending)
+        self.pools.at_mut().sent()
         self.map_readings()
     }
 
@@ -1369,6 +1365,7 @@ impl Drop for Gpu {
                 }
             }
         }
+        self.pools.at_mut().release()
         for slot in &self.slots.copied() if !slot.freed {
             wgpu_native::wgpu_texture_view_release(slot.view)
             if !slot.layer { wgpu_native::wgpu_texture_release(slot.texture) }
