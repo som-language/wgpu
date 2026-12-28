@@ -183,6 +183,15 @@ impl Gpu {
         self.list.group
     }
 
+    /// Has `texture`, one made by `blank` that has been filled or drawn to, in the list of textures, for shaders that find it in a buffer: a picture from now
+    /// on, which isn't written again.
+    pub fn list_filled<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &gpu::Texture<T, S>) {
+        let at = (texture.id as usize) -% 1
+        let slot = self.slots.get_mut(at) else panic("a texture that isn't made")
+        slot.picture = true
+        self.list.stale = true
+    }
+
     /// The layout of a bind group of nothing.
     mod fn nothing_layout(&mut self) -> WGPUBindGroupLayoutImpl {
         if !self.list.has_nothing {

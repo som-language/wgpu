@@ -55,14 +55,17 @@ mod struct Drawn {
 /// lit.draw_all(gpu, wgpu::SCREEN, &mut draws, Scene { camera, places })
 /// ```
 ///
-/// It has where the meshes are, not the meshes: they're kept for as long as it's drawn. Kept from frame to frame, it's sent to the GPU once.
+/// It has where the meshes are, not the meshes: they're kept for as long as it's drawn. It's sent to the GPU when it's other than what was sent last:
+/// once, if it's kept from frame to frame, or cleared and made the same again.
 pub struct Draws<A> {
     draws: List<Draw>
+    /// What was sent last.
+    sent: List<Draw>
     /// How many instances they come to.
     instances: u32
     /// The pools its meshes are in, once there's a mesh.
     pools: (usize, usize)?
-    /// The draws as the GPU reads them, room for `room` of them; and whether they're other than what it has.
+    /// The draws as the GPU reads them, room for `room` of them; and whether they may be other than what it has.
     buffer: gpu::Buffer<Draw>
     room: usize
     changed: bool
@@ -92,6 +95,20 @@ impl Draws {
         instance
     }
 
+    /// Whether the GPU has them as they are.
+    fn is_sent(&self) -> bool {
+        if self.sent.len != self.draws.len { return false }
+        for i in 0..self.draws.len {
+            let was = self.sent.get(i) else return false
+            let now = self.draws.get(i) else return false
+            if was.count != now.count
+                || was.instances != now.instances
+                || was.first != now.first
+                || was.base != now.base { return false }
+        }
+        true
+    }
+
     /// Takes all of them out, for a list made again.
     pub fn clear(&mut self) {
         self.draws.clear()
@@ -105,6 +122,7 @@ impl Gpu {
     /// An empty list of meshes to draw together.
     pub fn draws<A>(&mut self) -> Draws<A> = Draws {
         draws: List::empty()
+        sent: List::empty()
         instances: 0
         pools: none
         buffer: gpu::Buffer { id: 0, len: 0 }
@@ -139,7 +157,8 @@ impl Gpu {
         return if !draws.changed
         draws.changed = false
         let len = draws.draws.len
-        return if len == 0
+        return if len == 0 || draws.is_sent()
+        draws.sent = draws.draws.copied()
         if len > draws.room {
             draws.room = len.max(draws.room * 2)
             if draws.buffer.id == 0 {
