@@ -445,7 +445,7 @@ fn find_adapter(instance: WGPUInstanceImpl, surface: WGPUSurfaceImpl) -> WGPUAda
     }
     wgpu_native::wgpu_instance_request_adapter(instance, &options, asked)
     if !found.wait(instance) {
-        @fail("no GPU adapter")
+        panic("no GPU adapter")
     }
     found.value
 }
@@ -535,7 +535,7 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     }
     wgpu_native::wgpu_adapter_request_device(adapter, &descriptor, asked)
     if !made.wait(instance) {
-        @fail("no GPU device")
+        panic("no GPU device")
     }
     made.value
 }
@@ -618,7 +618,7 @@ impl Gpu {
         let mut capabilities = WGPUSurfaceCapabilities::INIT
         wgpu_native::wgpu_surface_get_capabilities(surface, adapter, &mut capabilities)
         let formats = (capabilities.formats as *WGPUTextureFormat).many(capabilities.format_count)
-        if formats.capacity == 0 { @fail "the GPU can't draw to this window" }
+        if formats.capacity == 0 { panic("the GPU can't draw to this window") }
         let mut format = *formats.at(0)
         for i in 0..formats.capacity if *formats.at(i) == WGPUTextureFormat::BGRA8Unorm {
             format = WGPUTextureFormat::BGRA8Unorm

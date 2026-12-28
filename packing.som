@@ -22,7 +22,7 @@ mod struct Packing {
 mod fn not_read_while_drawn_to(packing: &Packing, id: u32, what: string) {
     for bound in packing.bound.as_slice() {
         if bound == id {
-            @fail("{what} can't be drawn to and read in the same draw: it is one of the draw's uniforms")
+            panic("{what} can't be drawn to and read in the same draw: it is one of the draw's uniforms")
         }
     }
 }
@@ -34,7 +34,7 @@ mod fn not_read_while_written(packing: &Packing) {
     let bound = packing.bound.as_slice()
     for written in bound if written & wgpu::WRITTEN_ID != 0 && written & wgpu::BUFFER_ID == 0 {
         for read in bound if read == written & (wgpu::WRITTEN_ID - 1) {
-            @fail(
+            panic(
                 "a texture can't be written and read in the same pass: it's a uniform both as a `Texture` and `written()`"
             )
         }
@@ -47,7 +47,7 @@ mod fn not_read_while_filled(packing: &Packing, id: u32) {
     if id == 0 { return }
     for bound in packing.bound.as_slice() {
         if bound & wgpu::BUFFER_ID != 0 && bound & (wgpu::ATOMIC_ID - 1) == id {
-            @fail(
+            panic(
                 "a kernel can't read the buffer it fills: it captures that buffer too (a copy of it, or a struct that holds one)"
             )
         }
@@ -120,7 +120,7 @@ impl Packing {
 
     fn bind(&mut self, id: u32) {
         if self.bound.is_full {
-            @fail("more than {wgpu::MAX_BOUND} textures and buffers in one shader")
+            panic("more than {wgpu::MAX_BOUND} textures and buffers in one shader")
         }
         self.bound.push(id)
     }
@@ -128,7 +128,7 @@ impl Packing {
     /// The uniform buffer's size: a multiple of 16, at least 16. Stops the program if that's more than `words` holds.
     mod fn size(&self) -> u64 {
         if .at > wgpu::UNIFORM_WORDS * 4 {
-            @fail(
+            panic(
                 "a shader's uniforms take {.at} bytes, and at most {wgpu::UNIFORM_WORDS * 4} fit: keep what's large, like an array, in a `gpu::Buffer`"
             )
         }
@@ -551,7 +551,7 @@ impl Bindings {
             let mut entry = WGPUBindGroupEntry { binding: entries.len as u32, ..WGPUBindGroupEntry::INIT }
             if id & wgpu::ACCELERATED_ID != 0 {
                 let s = gpu.accelerated.get(((id & (wgpu::ACCELERATED_ID - 1)) - 1) as usize)
-                    else @fail("an acceleration structure that isn't made")
+                    else panic("an acceleration structure that isn't made")
                 tlases.push(
                     BindGroupEntryTlas {
                         chain: WGPUChainedStruct { next: mem::null(), s_type: wgpu::BIND_GROUP_ENTRY_TLAS as WGPUSType }

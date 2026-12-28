@@ -85,7 +85,7 @@ impl Gpu {
         kernel: F
     ) {
         if first.width != second.width || first.height != second.height || first.width != third.width || first.height != third.height {
-            @fail("only textures of one size are filled together")
+            panic("only textures of one size are filled together")
         }
         let a = first.written()
         let b = second.written()
@@ -118,7 +118,7 @@ impl Gpu {
     R is gpu::Holds<U> + gpu::Writable<U>
     F is fn(Vec2i) -> (T, U)
     >(&mut self, timer: &mut Timer, first: &mut gpu::Texture<T, S>, second: &mut gpu::Texture<U, R>, kernel: F) {
-        if first.width != second.width || first.height != second.height { @fail("only textures of one size are filled together") }
+        if first.width != second.width || first.height != second.height { panic("only textures of one size are filled together") }
         let a = first.written()
         let b = second.written()
         let width = first.width

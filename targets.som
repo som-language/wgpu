@@ -36,7 +36,7 @@ impl Gpu {
         bare: bool
     ) -> gpu::Texture<T, S> {
         if self.loaded + 1 > wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let at = self.loaded
         let made = self.make_drawable(at, width, height, samples, format, bare)
@@ -187,7 +187,7 @@ impl Gpu {
         for d in self.drawables.as_slice() if d.id == id {
             return d
         }
-        @fail("a texture is drawn to when it's made by `Gpu::blank`")
+        panic("a texture is drawn to when it's made by `Gpu::blank`")
     }
 
     /// The spare of texture `texture` (`Drawable::spare`): made the first time, and again where
@@ -213,7 +213,7 @@ impl Gpu {
     /// Swaps what `a` and `b` hold, two textures of one size `blank` made: each `id` keeps its place, and has what the other's had. So every copy of
     /// either's handle has what's in it now, and a picture made into one and wanted in the other is handed over, not copied, a pass over every pixel.
     pub fn swap<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, a: &gpu::Texture<T, S>, b: &gpu::Texture<T, S>) {
-        if a.width != b.width || a.height != b.height { @fail("only textures of one size are swapped") }
+        if a.width != b.width || a.height != b.height { panic("only textures of one size are swapped") }
         self.swap_ids(a.id, b.id)
     }
 

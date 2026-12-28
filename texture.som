@@ -35,7 +35,7 @@ impl Gpu {
 
     fn load_levels(&mut self, width: i32, height: i32, pixels: *, mipmapped: bool) -> gpu::Texture {
         if self.loaded >= wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let levels = if mipmapped { mip_count(width, height) } else { 1 }
         let size = WGPUExtent3D { width: width as u32, height: height as u32, depth_or_array_layers: 1 }
@@ -67,7 +67,7 @@ impl Gpu {
     /// Only where `compressed`.
     fn load_texture_blocks(&mut self, blocks: &image::Blocks) -> gpu::Texture {
         if self.loaded >= wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let format = if blocks.format == image::BC5 {
             WGPUTextureFormat::BC5RGUnorm
@@ -149,7 +149,7 @@ impl Gpu {
         // The map as a whole and each of its layers take a place among the textures: the map's,
         // then its layers' views, from the one after.
         if self.loaded + 1 + layers as usize > wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let at = self.loaded
         self.make_depth_map(at, width, height, layers, reversed)
@@ -253,7 +253,7 @@ impl Gpu {
     /// (`fill`), and shaders to sample. Its cells are read as `T` and kept as `S`, as `blank`'s are: one a kernel can write.
     pub fn volume<T is gpu::Texel, S is gpu::Holds<T> + gpu::Writable<T>>(&mut self, width: i32, height: i32, depth: i32) -> gpu::Volume<T, S> {
         if self.loaded + 1 > wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let format = wgpu::format_of(T::channels(), S::kind() else gpu::Stored::Float)
         let descriptor = WGPUTextureDescriptor {
@@ -287,7 +287,7 @@ impl Gpu {
     /// The format of volume `id` (`volume`), which one a kernel writes is bound as.
     mod fn volume_format(&self, id: u32) -> WGPUTextureFormat {
         for v in self.volumes.as_slice() if v.id == id { return v.format }
-        @fail("a volume that isn't made")
+        panic("a volume that isn't made")
     }
 
     /// A cube `size` across each side, with `levels` mipmap levels (as many as it has room for at
@@ -313,7 +313,7 @@ impl Gpu {
     ) -> u32 {
         let slots = 1 + (layers * levels) as usize
         if self.loaded + slots > wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         let descriptor = WGPUTextureDescriptor {
             usage: WGPUTextureUsage::RenderAttachment
@@ -449,7 +449,7 @@ impl Gpu {
     /// it has no texture of its own to release.
     fn keep_layer(&mut self, at: usize, view: WGPUTextureViewImpl) {
         if at >= wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         self.views[at] = view
         self.layer_view[at] = true
@@ -461,7 +461,7 @@ impl Gpu {
     /// Place `at` among the textures held: `texture`, seen as `view`.
     fn keep_slot(&mut self, at: usize, texture: WGPUTextureImpl, view: WGPUTextureViewImpl) {
         if at >= wgpu::MAX_LOADED {
-            @fail("too many textures")
+            panic("too many textures")
         }
         self.textures[at] = texture
         self.views[at] = view
@@ -595,7 +595,7 @@ impl Gpu {
     T
     S
     > {
-        let stored = S::kind() else @fail("a `Chosen` texture is loaded with `load_as`, which says how it's kept")
+        let stored = S::kind() else panic("a `Chosen` texture is loaded with `load_as`, which says how it's kept")
         let made = self.picture_kept(picture, stored)
         gpu::Texture { id: made.id, width: made.width, height: made.height }
     }
@@ -618,11 +618,11 @@ impl Gpu {
             gpu::Stored::Bc4 => image::BC4
             gpu::Stored::Bc5 => image::BC5
             gpu::Stored::Byte => return self.load_texture_mipmapped(picture.width, picture.height, picture.bytes() as *)
-            gpu::Stored::Half => @fail("a picture loaded is kept as bytes or blocks of them")
-            gpu::Stored::Float => @fail("a picture loaded is kept as bytes or blocks of them")
-            gpu::Stored::Rgb10A2 => @fail("a picture loaded is kept as bytes or blocks of them")
-            gpu::Stored::Signed => @fail("a picture loaded is kept as bytes or blocks of them")
-            gpu::Stored::Unsigned => @fail("a picture loaded is kept as bytes or blocks of them")
+            gpu::Stored::Half => panic("a picture loaded is kept as bytes or blocks of them")
+            gpu::Stored::Float => panic("a picture loaded is kept as bytes or blocks of them")
+            gpu::Stored::Rgb10A2 => panic("a picture loaded is kept as bytes or blocks of them")
+            gpu::Stored::Signed => panic("a picture loaded is kept as bytes or blocks of them")
+            gpu::Stored::Unsigned => panic("a picture loaded is kept as bytes or blocks of them")
         }
         if self.compressed
             && picture.width % 4 == 0
@@ -657,7 +657,7 @@ impl Gpu {
         let mut pixels: [u32; 4096] = mem::zeroed()
         let count = (grid.width * grid.height) as usize
         if count > 4096 {
-            @fail("a grid of at most 4096 cells")
+            panic("a grid of at most 4096 cells")
         }
         for y in 0..grid.height {
             for x in 0..grid.width {
@@ -673,7 +673,7 @@ impl Gpu {
     mod fn texture_view(&self, id: u32) -> WGPUTextureViewImpl {
         let at = (id - 1) as usize
         if id == 0 || at >= self.loaded || at >= self.views.len {
-            @fail("a texture that isn't loaded")
+            panic("a texture that isn't loaded")
         }
         self.views[at]
     }

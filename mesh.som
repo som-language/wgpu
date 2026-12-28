@@ -139,7 +139,7 @@ impl Gpu {
             WGPUBufferUsage::Vertex | self.storage
         )
         if self.buffer_count >= wgpu::MAX_LOADED {
-            @fail("too many buffers")
+            panic("too many buffers")
         }
         let at = self.buffer_count
         // The buffer's second keeper: each lets it go.

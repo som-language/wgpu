@@ -565,7 +565,7 @@ impl Material {
     /// Stops the program if it's been drawn: how it's drawn is given where it's made, `what`.
     fn unloaded(&self, what: string) {
         if self.loaded {
-            @fail("`Material::{what}` is given where a material is made, before it's drawn")
+            panic("`Material::{what}` is given where a material is made, before it's drawn")
         }
     }
 
@@ -659,7 +659,7 @@ impl Material {
             self.samples = target.samples
             self.load(gpu, &packing, &uniforms)
         } else if !self.layered || !self.target_depth || self.layer_format != format || self.samples != target.samples {
-            @fail("a material is drawn to one kind of target")
+            panic("a material is drawn to one kind of target")
         }
         self.pick(gpu, &packing)
         let group = self.bindings.group(gpu, &packing, 0)
@@ -728,7 +728,7 @@ impl Material {
         times: Times
     ) {
         if at.layer < 0 || at.layer >= at.layers || at.level < 0 || at.level >= at.levels {
-            @fail("a layer or level that {what} hasn't")
+            panic("a layer or level that {what} hasn't")
         }
         let slot = at.id as usize + (at.level * at.layers + at.layer) as usize
         let across = (at.width >> at.level as u32).max(1)
@@ -750,7 +750,7 @@ impl Material {
         what: string
     ) {
         if slot >= wgpu::MAX_LOADED {
-            @fail("a texture that isn't made")
+            panic("a texture that isn't made")
         }
         if mesh.index_count == 0 || times.nothing {
             return
@@ -764,7 +764,7 @@ impl Material {
             self.layer_format = format
             self.load(gpu, &packing, &uniforms)
         } else if !self.layered || self.layer_format != format {
-            @fail("a material is drawn to one kind of target")
+            panic("a material is drawn to one kind of target")
         }
         self.pick(gpu, &packing)
         let group = self.bindings.group(gpu, &packing, 0)
@@ -814,7 +814,7 @@ impl Material {
         times: Times
     ) {
         if layer < 0 || layer >= map.layers {
-            @fail("a layer that the depth map hasn't")
+            panic("a layer that the depth map hasn't")
         }
         if mesh.index_count == 0 || times.nothing {
             return
@@ -827,14 +827,14 @@ impl Material {
             self.reversed = map.reversed
             self.load(gpu, &packing, &uniforms)
         } else if self.reversed != map.reversed {
-            @fail("a material is drawn to depth maps that keep their depths one way")
+            panic("a material is drawn to depth maps that keep their depths one way")
         }
         self.pick(gpu, &packing)
         let group = self.bindings.group(gpu, &packing, 0)
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let slot = map.id as usize + layer as usize
         if slot >= wgpu::MAX_LOADED {
-            @fail("a depth map that isn't made")
+            panic("a depth map that isn't made")
         }
         let stamp = gpu.frames + 1
         let first = gpu.layer_stamp[slot] != stamp
@@ -951,7 +951,7 @@ impl Material {
             self.resolve = wgpu::resolve_source(&self.outputs, items.bytes / 4)
             self.to_image = !self.depth_only
         } else if self.item_bytes != items.bytes {
-            @fail("a material draws to images of one kind of item")
+            panic("a material draws to images of one kind of item")
         }
     }
 
@@ -1126,10 +1126,10 @@ impl Material {
             if part.depth { depths += 1 } else { colours.push(part) }
         }
         if depths != 1 {
-            @fail("a struct of targets is drawn to with one `gpu::DepthMap`, to test the depths against")
+            panic("a struct of targets is drawn to with one `gpu::DepthMap`, to test the depths against")
         }
         if set.outputs.len == 0 || set.outputs.len > colours.len {
-            @fail(
+            panic(
                 "a material gives a field for the first textures of a struct of targets, and none for the textures after them that it leaves as they are: it gives {set.outputs.len}, the struct has {colours.len}"
             )
         }
@@ -1138,7 +1138,7 @@ impl Material {
             // A colour of three numbers is written as four.
             let wanted = if given == 3 { 4 } else { given }
             if set.outputs[i].kind != colours[i].kind || wanted != colours[i].components {
-                @fail(
+                panic(
                     "field {i} of what a material gives doesn't match the texture it goes to: {given} numbers of kind {set.outputs[i].kind}, to a texture of kind {colours[i].kind} with {colours[i].components}"
                 )
             }
@@ -1157,11 +1157,11 @@ impl Material {
             self.item_bytes = 0
             self.to_image = true
         } else if self.item_bytes != 0 || self.outputs.len != set.outputs.len || self.outputs.len + self.unwritten.len != colours.len {
-            @fail("a material draws to structs of one kind of target")
+            panic("a material draws to structs of one kind of target")
         } else {
             for i in 0..wgpu::MOST_TARGETS if i < set.outputs.len {
                 if self.outputs[i].format != colours[i].format {
-                    @fail(
+                    panic(
                         "a material draws to textures of one format each: field {i} of the struct isn't kept as the first was"
                     )
                 }
@@ -1193,7 +1193,7 @@ impl Material {
             self.reversed = reversed
             self.load(gpu, &packing, &uniforms)
         } else if self.reversed != reversed {
-            @fail("a material is drawn to depth maps that keep their depths one way")
+            panic("a material is drawn to depth maps that keep their depths one way")
         }
         self.pick(gpu, &packing)
         let group = self.bindings.group(gpu, &packing, 0)
@@ -1201,7 +1201,7 @@ impl Material {
         let stamp = gpu.frames + 1
         let depth_slot = depth_id as usize
         if depth_slot >= wgpu::MAX_LOADED {
-            @fail("a depth map that isn't made")
+            panic("a depth map that isn't made")
         }
         let depths_first = gpu.layer_stamp[depth_slot] != stamp
         gpu.layer_stamp[depth_slot] = stamp

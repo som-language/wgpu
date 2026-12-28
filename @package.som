@@ -1,4 +1,4 @@
 Package {
     name: "wgpu"
-    uses: [package("image", "0.4"), Dependency::System { name: "wgpu_native", header: "webgpu.h", brew: "wgpu-native" }]
+    uses: [package("image", "0.5"), Dependency::System { name: "wgpu_native", header: "webgpu.h", brew: "wgpu-native" }]
 }

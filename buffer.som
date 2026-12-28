@@ -262,7 +262,7 @@ impl Gpu {
         )
         self.send()
         if !mapped(self.instance, self.device, staging, size) {
-            @fail("the GPU's buffer couldn't be read")
+            panic("the GPU's buffer couldn't be read")
         }
         memcpy(into as *, wgpu_native::wgpu_buffer_get_const_mapped_range(staging, 0, size), size)
         wgpu_native::wgpu_buffer_unmap(staging)
@@ -282,7 +282,7 @@ impl Gpu {
         self.resolve_pending(buffer.id)
         let at = self.start_reading(self.storage_buffer(buffer.id), buffer.len * mem::size_of<T>())
         if at >= wgpu::MAX_READINGS {
-            @fail("too many readings on their way back at once: take one first")
+            panic("too many readings on their way back at once: take one first")
         }
         gpu::Reading { id: at as u32, len: buffer.len }
     }
@@ -360,11 +360,11 @@ impl Gpu {
             wgpu_native::wgpu_instance_process_events(self.instance)
         }
         if at >= self.readings.len {
-            @fail("not a reading of this GPU")
+            panic("not a reading of this GPU")
         }
         let slot = self.readings[at]
         if slot.state == READ_FAILED {
-            @fail("the GPU's buffer couldn't be read")
+            panic("the GPU's buffer couldn't be read")
         }
         if slot.state != READ_DONE {
             return false
@@ -380,7 +380,7 @@ impl Gpu {
     /// A storage buffer of `size` bytes (at least 4), each 0: its `id`.
     fn storage(&mut self, size: u64) -> u32 {
         if self.buffer_count >= wgpu::MAX_LOADED {
-            @fail("too many buffers")
+            panic("too many buffers")
         }
         let size = (size + 3) / 4 * 4
         let d = WGPUBufferDescriptor {
@@ -400,7 +400,7 @@ impl Gpu {
     mod fn storage_buffer(&self, id: u32) -> WGPUBufferImpl {
         let at = (id - 1) as usize
         if id == 0 || at >= self.buffer_count || at >= self.buffers.len {
-            @fail("a buffer that isn't made")
+            panic("a buffer that isn't made")
         }
         self.buffers[at]
     }
@@ -408,7 +408,7 @@ impl Gpu {
     mod fn storage_size(&self, id: u32) -> u64 {
         let at = (id - 1) as usize
         if id == 0 || at >= self.buffer_count || at >= self.buffer_sizes.len {
-            @fail("a buffer that isn't made")
+            panic("a buffer that isn't made")
         }
         self.buffer_sizes[at]
     }

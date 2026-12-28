@@ -38,7 +38,7 @@ impl Picking {
 
     fn add(&mut self, word: u32) {
         for i in 0..16 { if i < .count && .words[i] == word { return } }
-        if .count >= 16 { @fail("more than 16 uniforms pick the version of one shader") }
+        if .count >= 16 { panic("more than 16 uniforms pick the version of one shader") }
         .words[.count] = word
         .count += 1
     }
@@ -91,7 +91,7 @@ impl Version {
 mod struct Made<P> { mod version: Version, mod pipeline: P }
 
 /// A version being made beside the program.
-struct Building<P> { version: Version, job: task::Job<Made<P>> }
+struct Building<P> { version: Version, job: task::Task<Made<P>> }
 
 /// The versions of one shader, kernel or pair of shaders drawn together, by what picks them. Until one is made, the general one is drawn with, which does the same but slower.
 mod struct Versions<P> {
@@ -136,7 +136,7 @@ impl Versions where P is Copy {
         begin
     }
 
-    mod fn begun(&mut self, version: Version, job: task::Job<Made<P>>) = .building.push(Building { version, job })
+    mod fn begun(&mut self, version: Version, job: task::Task<Made<P>>) = .building.push(Building { version, job })
 
     /// What to draw with for `wanted`: waited for only where the general one isn't there either.
     mod fn pick(&mut self, wanted: &Version) -> P {
@@ -153,7 +153,7 @@ impl Versions where P is Copy {
     mod fn finish(&mut self, version: &Version) {
         let at = .building.as_slice().position(one => one.version.is(version)) else return
         let one = .building.swap_remove(at) else return
-        .made.push(one.job.wait())
+        .made.push(one.job.finish())
     }
 
     /// Whether `version` has been made, or is being.
