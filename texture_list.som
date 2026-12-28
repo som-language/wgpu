@@ -235,46 +235,52 @@ impl Bindings {
 
 @test
 fn a_buffer_holds_more_textures_than_a_shader_binds() {
-    let mut gpu = Gpu::headless()
-    if !gpu.list.can { return }
-    // Again once the first are given back, and others are in the list.
-    for shade in [10 as u8, 200] {
-        gpu.set_owner("pictures")
-        let mut pictures: List<gpu::Texture> = List::empty()
-        for i in 0..200 {
-            let pixels: [u8; 4] = [i as u8, shade, 0, 255]
-            pictures.push(gpu.load_texture(1, 1, &pixels as *))
+    // A shader that reads the list doesn't compile for a browser.
+    @if !WEB {
+        let mut gpu = Gpu::headless()
+        if !gpu.list.can { return }
+        // Again once the first are given back, and others are in the list.
+        for shade in [10 as u8, 200] {
+            gpu.set_owner("pictures")
+            let mut pictures: List<gpu::Texture> = List::empty()
+            for i in 0..200 {
+                let pixels: [u8; 4] = [i as u8, shade, 0, 255]
+                pictures.push(gpu.load_texture(1, 1, &pixels as *))
+            }
+            let kept = gpu.upload(pictures.as_slice())
+            gpu.set_owner("")
+            let mut seen: gpu::Buffer<Vec2> = gpu.buffer(200)
+            gpu.fill(&mut seen, (i) => {
+                let c = kept.clamped(i).get(vec2i(0, 0))
+                vec2(c.r, c.g) * 255.0
+            })
+            let mut back: [Vec2; 200] = mem::zeroed()
+            gpu.read(&seen, &mut back)
+            for i in 0..200 {
+                assert((back[i].x - i as f32).abs() < 0.1)
+                assert((back[i].y - shade as f32).abs() < 0.1)
+            }
+            gpu.release_owner(&"pictures")
         }
-        let kept = gpu.upload(pictures.as_slice())
-        gpu.set_owner("")
-        let mut seen: gpu::Buffer<Vec2> = gpu.buffer(200)
-        gpu.fill(&mut seen, (i) => {
-            let c = kept.clamped(i).get(vec2i(0, 0))
-            vec2(c.r, c.g) * 255.0
-        })
-        let mut back: [Vec2; 200] = mem::zeroed()
-        gpu.read(&seen, &mut back)
-        for i in 0..200 {
-            assert((back[i].x - i as f32).abs() < 0.1)
-            assert((back[i].y - shade as f32).abs() < 0.1)
-        }
-        gpu.release_owner(&"pictures")
     }
 }
 
 @test
 fn a_texture_of_nought_is_white_and_one_drawn_to_is_pink() {
-    let mut gpu = Gpu::headless()
-    if !gpu.list.can { return }
-    let drawn: gpu::Texture = gpu.blank(4, 4)
-    let kept = gpu.upload(&[gpu::Texture { id: 0, width: 0, height: 0 }, drawn])
-    let mut seen: gpu::Buffer<Vec3> = gpu.buffer(2)
-    gpu.fill(&mut seen, (i) => {
-        let c = kept.clamped(i).sample(vec2(0.5, 0.5))
-        vec3(c.r, c.g, c.b)
-    })
-    let mut back: [Vec3; 2] = mem::zeroed()
-    gpu.read(&seen, &mut back)
-    assert(back[0] == vec3(1.0, 1.0, 1.0))
-    assert(back[1] == vec3(1.0, 0.0, 1.0))
+    // A shader that reads the list doesn't compile for a browser.
+    @if !WEB {
+        let mut gpu = Gpu::headless()
+        if !gpu.list.can { return }
+        let drawn: gpu::Texture = gpu.blank(4, 4)
+        let kept = gpu.upload(&[gpu::Texture { id: 0, width: 0, height: 0 }, drawn])
+        let mut seen: gpu::Buffer<Vec3> = gpu.buffer(2)
+        gpu.fill(&mut seen, (i) => {
+            let c = kept.clamped(i).sample(vec2(0.5, 0.5))
+            vec3(c.r, c.g, c.b)
+        })
+        let mut back: [Vec3; 2] = mem::zeroed()
+        gpu.read(&seen, &mut back)
+        assert(back[0] == vec3(1.0, 1.0, 1.0))
+        assert(back[1] == vec3(1.0, 0.0, 1.0))
+    }
 }
