@@ -188,32 +188,4 @@ impl Gpu {
             live: self.live_meshes
         }
     }
-
-    /// Draws `count` indices of `mesh` from its `first`, `times` times, with what's bound to `pass`.
-    mod fn draw_mesh<T>(&self, pass: WGPURenderPassEncoderImpl, mesh: &Mesh<T>, first: u32, count: u32, times: Times) {
-        let pools = self.pools.at()
-        let corners = mesh.own else pools.buffer(mesh.corners.pool)
-        let order = pools.buffer(mesh.indices.pool)
-        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, corners, 0, wgpu_native::WGPU_WHOLE_SIZE)
-        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
-            pass
-            order
-            WGPUIndexFormat::Uint32
-            0
-            wgpu_native::WGPU_WHOLE_SIZE
-        )
-        if times.counted {
-            wgpu_native::wgpu_render_pass_encoder_draw_indexed_indirect(pass, self.counted, times.offset)
-        } else {
-            let from = mesh.indices.first as u32 + first
-            wgpu_native::wgpu_render_pass_encoder_draw_indexed(
-                pass
-                count
-                times.instances
-                from
-                mesh.corners.first as i32
-                0
-            )
-        }
-    }
 }

@@ -602,6 +602,18 @@ impl Material {
         count: &gpu::Atomic<u32>
     ) = self.draw_times(gpu, into, mesh, uniforms, 0, gpu.storage_buffer(count.id))
 
+    /// The meshes of `draws`, all by one call, with `uniforms`: the vertex shader tells them apart by `gpu::instance()`, the number `Draws::push` gave.
+    /// To a `Clip`, its `count` draws from the `first`, in place of a mesh's indices.
+    pub fn draw_all<D is Destination<K>>(&mut self, gpu: &mut Gpu, into: D, draws: &mut Draws<A>, uniforms: U) {
+        let place = into.place()
+        let (first, count) = match place {
+            Place::Clip(c) => (c.first as usize, c.count as usize)
+            _ => (0, draws.len)
+        }
+        let drawn = gpu.drawn_of(draws, first, count) else return
+        self.draw_place(gpu, place, uniforms, drawn)
+    }
+
     /// `draw_instanced`, or with `counted`, `draw_counted` of that buffer.
     fn draw_times<D is Destination<K>>(
         &mut self
@@ -617,37 +629,53 @@ impl Material {
             Place::Clip(c) => (c.first, c.count)
             _ => (0, mesh.index_count)
         }
-        if count == 0 {
+        if mesh.index_count == 0 || count == 0 || !counted && instances == 0 {
             return
         }
-        let from = mesh.indices.first as u32 + first
-        let times = gpu.times(from, count, mesh.corners.first as u32, instances, counted)
+        let mut draw = Draw {
+            count
+            instances
+            first: mesh.indices.first as u32 + first
+            base: mesh.corners.first as u32
+            instance: 0
+        }
+        let offset = if counted { gpu.counted_draw(&draw, counted) } else { 0 }
+        let pools = gpu.pools.at()
+        let drawn = Drawn {
+            corners: mesh.own else pools.buffer(mesh.corners.pool)
+            order: pools.buffer(mesh.indices.pool)
+            draws: &mut draw as *Draw
+            len: 1
+            from: if counted { gpu.counted } else { none }
+            offset
+        }
+        self.draw_place(gpu, place, uniforms, drawn)
+    }
+
+    fn draw_place(&mut self, gpu: &mut Gpu, place: Place, uniforms: U, drawn: Drawn) {
         match place {
             Place::Screen => {
                 let (width, height) = (gpu.width as u32, gpu.height as u32)
-                self.draw_inner(gpu, mesh, uniforms, 0, mesh.index_count, 0, 0, width, height, times)
+                self.draw_inner(gpu, uniforms, 0, 0, width, height, drawn)
             }
-            Place::Clip(c) => self.draw_inner(gpu, mesh, uniforms, c.first, c.count, c.x, c.y, c.width, c.height, times)
-            Place::Texture(id) => self.draw_target(gpu, gpu.drawable_of(id), mesh, uniforms, times)
-            Place::Layer(l) => self.draw_to_layer(gpu, l, wgpu::LAYERS_ID, "a texture array", mesh, uniforms, times)
-            Place::Face(f) => self.draw_to_layer(gpu, f, wgpu::CUBE_ID, "a cube", mesh, uniforms, times)
-            Place::Depths(d) => self.draw_depth(gpu, &d.map, d.layer, mesh, uniforms, times)
+            Place::Clip(c) => self.draw_inner(gpu, uniforms, c.x, c.y, c.width, c.height, drawn)
+            Place::Texture(id) => self.draw_target(gpu, gpu.drawable_of(id), uniforms, drawn)
+            Place::Layer(l) => self.draw_to_layer(gpu, l, wgpu::LAYERS_ID, "a texture array", uniforms, drawn)
+            Place::Face(f) => self.draw_to_layer(gpu, f, wgpu::CUBE_ID, "a cube", uniforms, drawn)
+            Place::Depths(d) => self.draw_depth(gpu, &d.map, d.layer, uniforms, drawn)
             Place::Image(image, items) => {
                 let mut image = image
-                self.draw_to(gpu, &mut image, items, mesh, uniforms, times)
+                self.draw_to(gpu, &mut image, items, uniforms, drawn)
             }
             Place::ImageDepths(image, items) => {
                 let mut image = image
-                self.draw_depth_to(gpu, &mut image, items, mesh, uniforms, times)
+                self.draw_depth_to(gpu, &mut image, items, uniforms, drawn)
             }
-            Place::Targets(set) => self.draw_set(gpu, set, mesh, uniforms, times)
+            Place::Targets(set) => self.draw_set(gpu, set, uniforms, drawn)
         }
     }
 
-    fn draw_target(&mut self, gpu: &mut Gpu, target: Drawable, mesh: &Mesh<A>, uniforms: U, times: Times) {
-        if mesh.index_count == 0 || times.nothing {
-            return
-        }
+    fn draw_target(&mut self, gpu: &mut Gpu, target: Drawable, uniforms: U, drawn: Drawn) {
         let format = target.format
         let mut packing = Packing::new()
         let into = &mut packing as *
@@ -698,30 +726,21 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
         wgpu_native::wgpu_render_pass_encoder_end(pass)
         wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
 
     /// Draws to layer or face `at` of a texture array or cube, its id marked as `kind` and
     /// named `what`.
-    fn draw_to_layer(
-        &mut self
-        gpu: &mut Gpu
-        at: Layered
-        kind: u32
-        what: string
-        mesh: &Mesh<A>
-        uniforms: U
-        times: Times
-    ) {
+    fn draw_to_layer(&mut self, gpu: &mut Gpu, at: Layered, kind: u32, what: string, uniforms: U, drawn: Drawn) {
         if at.layer < 0 || at.layer >= at.layers || at.level < 0 || at.level >= at.levels {
             panic("a layer or level that {what} hasn't")
         }
         let slot = at.id as usize + (at.level * at.layers + at.layer) as usize
         let across = (at.width >> at.level as u32).max(1)
         let down = (at.height >> at.level as u32).max(1)
-        self.draw_layered(gpu, slot, at.format, across, down, mesh, uniforms, times, kind | at.id, what)
+        self.draw_layered(gpu, slot, at.format, across, down, uniforms, drawn, kind | at.id, what)
     }
 
     fn draw_layered(
@@ -731,17 +750,13 @@ impl Material {
         format: WGPUTextureFormat
         width: i32
         height: i32
-        mesh: &Mesh<A>
         uniforms: U
-        times: Times
+        drawn: Drawn
         drawn_to: u32
         what: string
     ) {
         if slot >= gpu.slots.len {
             panic("a texture that isn't made")
-        }
-        if mesh.index_count == 0 || times.nothing {
-            return
         }
         let mut packing = Packing::new()
         let into = &mut packing as *
@@ -774,25 +789,14 @@ impl Material {
             ..WGPURenderPassDescriptor::INIT
         }
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
         wgpu_native::wgpu_render_pass_encoder_end(pass)
         wgpu_native::wgpu_render_pass_encoder_release(pass)
     }
 
-    fn draw_depth(
-        &mut self
-        gpu: &mut Gpu
-        map: &gpu::DepthMap
-        layer: i32
-        mesh: &Mesh<A>
-        uniforms: U
-        times: Times
-    ) {
+    fn draw_depth(&mut self, gpu: &mut Gpu, map: &gpu::DepthMap, layer: i32, uniforms: U, drawn: Drawn) {
         if layer < 0 || layer >= map.layers {
             panic("a layer that the depth map hasn't")
-        }
-        if mesh.index_count == 0 || times.nothing {
-            return
         }
         let mut packing = Packing::new()
         let into = &mut packing as *
@@ -837,23 +841,11 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
     }
 
-    fn draw_inner(
-        &mut self
-        gpu: &mut Gpu
-        mesh: &Mesh<A>
-        uniforms: U
-        first: u32
-        count: u32
-        x: u32
-        y: u32
-        width: u32
-        height: u32
-        times: Times
-    ) {
-        if !gpu.drawing || count == 0 || width == 0 || height == 0 || times.nothing {
+    fn draw_inner(&mut self, gpu: &mut Gpu, uniforms: U, x: u32, y: u32, width: u32, height: u32, drawn: Drawn) {
+        if !gpu.drawing || width == 0 || height == 0 {
             return
         }
         let mut packing = Packing::new()
@@ -888,7 +880,7 @@ impl Material {
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
         wgpu_native::wgpu_render_pass_encoder_set_scissor_rect(pass, x, y, width, height)
-        self.record(gpu, pass, group, offset, mesh, first, count, times)
+        self.record(gpu, pass, group, offset, drawn)
     }
 
     /// Drawn to an image of `items`: what each of its fields is drawn to, the first time; one
@@ -904,16 +896,8 @@ impl Material {
         }
     }
 
-    fn draw_depth_to<T>(
-        &mut self
-        gpu: &mut Gpu
-        image: &mut gpu::Image<T>
-        items: Items
-        mesh: &Mesh<A>
-        uniforms: U
-        times: Times
-    ) {
-        if mesh.index_count == 0 || image.len == 0 || times.nothing {
+    fn draw_depth_to<T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, items: Items, uniforms: U, drawn: Drawn) {
+        if image.len == 0 {
             return
         }
         self.as_image(items)
@@ -955,19 +939,11 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.vertex.c_str, self.bindings.tallies, key)
         }
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
     }
 
-    fn draw_to<T>(
-        &mut self
-        gpu: &mut Gpu
-        image: &mut gpu::Image<T>
-        items: Items
-        mesh: &Mesh<A>
-        uniforms: U
-        times: Times
-    ) {
-        if mesh.index_count == 0 || image.len == 0 || times.nothing {
+    fn draw_to<T>(&mut self, gpu: &mut Gpu, image: &mut gpu::Image<T>, items: Items, uniforms: U, drawn: Drawn) {
+        if image.len == 0 {
             return
         }
         self.as_image(items)
@@ -981,13 +957,13 @@ impl Material {
         let group = self.bindings.group(gpu, &packing, 0)
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let target = gpu.rendered_for(image.id, image.width, image.height, &self.outputs, self.resolve)
-        let first = target.drawn != gpu.frames + 1
-        let drawn = gpu.frames + 1
+        let stamp = gpu.frames + 1
+        let first = target.drawn != stamp
         // Its depths are as a prepass left them, if one drew them this frame.
-        let depths_first = target.depth_drawn != drawn
+        let depths_first = target.depth_drawn != stamp
         for r in gpu.rendered.as_slice_mut() if r.image == image.id {
-            r.drawn = drawn
-            r.depth_drawn = drawn
+            r.drawn = stamp
+            r.depth_drawn = stamp
             r.dirty = true
         }
         let key: u64 = (1 << 32) | image.id as u64
@@ -1037,7 +1013,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
     }
 
     /// Drawn to a struct of targets: what each field of what's drawn is, and the format of the texture it goes to, the first time; one
@@ -1092,29 +1068,23 @@ impl Material {
         }
     }
 
-    /// Records into `pass` the draw of `count` indices of `mesh` from its `first`, with `group` and its uniforms at `offset`.
+    /// Records into `pass` `drawn`, with `group` and its uniforms at `offset`.
     fn record(
         &self
         gpu: &mut Gpu
         pass: WGPURenderPassEncoderImpl
         group: WGPUBindGroupImpl
         offset: u32
-        mesh: &Mesh<A>
-        first: u32
-        count: u32
-        times: Times
+        drawn: Drawn
     ) {
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
         self.bindings.bind_shared(gpu, pass)
-        gpu.draw_mesh(pass, mesh, first, count, times)
+        gpu.record_draws(pass, &drawn)
     }
 
     /// Draws to each texture of `set` and its depth map.
-    fn draw_set(&mut self, gpu: &mut Gpu, set: Set, mesh: &Mesh<A>, uniforms: U, times: Times) {
-        if mesh.index_count == 0 || times.nothing {
-            return
-        }
+    fn draw_set(&mut self, gpu: &mut Gpu, set: Set, uniforms: U, drawn: Drawn) {
         self.as_targets(&set)
         let mut packing = Packing::new()
         let into = &mut packing as *
@@ -1201,7 +1171,7 @@ impl Material {
             }
             gpu.begin_rendering(encoder, &mut pass_descriptor, self.fragment.c_str, self.bindings.tallies, key)
         }
-        self.record(gpu, pass, group, offset, mesh, 0, mesh.index_count, times)
+        self.record(gpu, pass, group, offset, drawn)
     }
 
     /// Makes the versions of it that `all` would be drawn with (`@variant`), several at once, and waits for them, so that each is drawn with from the start: now, or along with its first draw, as until then what it's drawn into isn't known. One that isn't made first is made while the program goes on, drawn until then with one that has every way's code, which is slower.

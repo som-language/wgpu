@@ -82,7 +82,6 @@ mod @const UNIFORM_WORDS: usize = 1024
 /// The most draws counted on the GPU (`Material::draw_counted`) recorded before they're sent:
 /// each a slot of `counted`, five words as WebGPU's indirect draws read them.
 @const MOST_COUNTED: usize = 4096
-@const COUNTED_WORDS: usize = 5
 /// The most passes recorded before they're sent: Metal loses the device past about 1300 in
 /// one command buffer. Dispatches sharing a pass don't count: 10000 in one are fine.
 mod @const MAX_PASSES: u32 = 512
@@ -222,7 +221,7 @@ pub struct Gpu {
     /// The draws counted on the GPU, each a slot of `counted`: its range of indices written to
     /// it just before the work is sent, as the uniforms are, and how many times it's drawn
     /// copied in by the GPU; `counted_used` slots so far.
-    counted: WGPUBufferImpl
+    mod counted: WGPUBufferImpl
     counted_data: List<u32>
     counted_used: usize
     /// Passes recorded since the last send.
@@ -324,6 +323,8 @@ pub struct Gpu {
     pkg wireframe: bool
     /// Whether the GPU can.
     draws_lines: bool
+    /// Whether the GPU reads a list of draws itself (`Material::draw_all`), so a kernel can choose among them (`choose`): elsewhere the CPU records each.
+    pub chooses_draws: bool
     /// `hide_lines`.
     pkg hides_lines: bool
     /// Whether the GPU traces rays itself, through acceleration structures: this build of
@@ -477,6 +478,10 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     }
     if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::Float32Blendable) != 0 {
         features.push(WGPUFeatureName::Float32Blendable)
+    }
+    // Draws the GPU reads from a buffer, each with instances numbered from its own.
+    if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::IndirectFirstInstance) != 0 {
+        features.push(WGPUFeatureName::IndirectFirstInstance)
     }
     // Timestamps between passes. Metal says it can on Apple's GPUs, which only time at the
     // ends of passes, and writes nothing: a `Span` there is timed by the passes in it.
@@ -710,7 +715,7 @@ impl Gpu {
             ring_data: wgpu::zeroed_words(RING_BYTES / 4)
             ring_used: 0
             counted: counted_slots(device)
-            counted_data: wgpu::zeroed_words(MOST_COUNTED * COUNTED_WORDS)
+            counted_data: wgpu::zeroed_words(MOST_COUNTED * wgpu::DRAW_BYTES / 4)
             counted_used: 0
             passes: 0
             frame: mem::zeroed()
@@ -766,6 +771,7 @@ impl Gpu {
             wireframe: io::get_env("SOM_WIREFRAME")
                 && wgpu_native::wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
             draws_lines: wgpu_native::wgpu_device_has_feature(device, LINES_FEATURE as WGPUFeatureName) != 0
+            chooses_draws: wgpu_native::wgpu_device_has_feature(device, WGPUFeatureName::IndirectFirstInstance) != 0
             hides_lines: false
             ray_queries: wgpu_native::wgpu_device_has_feature(device, RAY_QUERY_FEATURE as WGPUFeatureName) != 0
             kind: described.kind
@@ -1234,24 +1240,19 @@ impl Gpu {
         at as u32
     }
 
-    /// How many times a draw of `count` indices from `first`, of corners from `base`, is drawn: `instances`, or, with
-    /// `from`, a storage buffer, as many as its first `u32` says when the GPU gets to the draw.
-    /// That's copied into a slot of `counted` by the GPU, recorded now, before the draw's pass.
-    mod fn times(&mut self, first: u32, count: u32, base: u32, instances: u32, from: WGPUBufferImpl?) -> Times {
-        if !from {
-            return Times { instances, counted: false, offset: 0 }
-        }
+    /// Puts `draw` in a slot of `counted`, drawn as many times as the first `u32` of `from`, a storage buffer, says when the GPU gets to it: gives the byte
+    /// it's at. That's copied there by the GPU, recorded now, before the draw's pass.
+    mod fn counted_draw(&mut self, draw: &Draw, from: WGPUBufferImpl) -> u64 {
         if self.counted_used == MOST_COUNTED {
             self.send()
         }
         let slot = self.counted_used
         self.counted_used += 1
-        let words = [count, 0, first, base, 0]
-        wgpu::memcpy(self.counted_data.as_slice_mut() as * + slot * COUNTED_WORDS * 4, &words as *, COUNTED_WORDS * 4)
-        let offset = (slot * COUNTED_WORDS * 4) as u64
+        wgpu::memcpy(self.counted_data.as_slice_mut() as * + slot * wgpu::DRAW_BYTES, draw as *, wgpu::DRAW_BYTES)
+        let offset = (slot * wgpu::DRAW_BYTES) as u64
         let encoder = self.encoder()
         wgpu_native::wgpu_command_encoder_copy_buffer_to_buffer(encoder, from, 0, self.counted, offset + 4, 4)
-        Times { instances: 1, counted: true, offset }
+        offset
     }
 
     /// Sends what's recorded, its uniforms written first: the GPU runs it, in the order it
@@ -1269,7 +1270,7 @@ impl Gpu {
             self.ring_used = 0
         }
         if self.counted_used > 0 {
-            let bytes = self.counted_used * COUNTED_WORDS * 4
+            let bytes = self.counted_used * wgpu::DRAW_BYTES
             wgpu_native::wgpu_queue_write_buffer(self.queue, self.counted, 0, self.counted_data.as_slice() as *, bytes)
             self.counted_used = 0
         }
@@ -1321,24 +1322,10 @@ impl Gpu {
 }
 
 /// The uniform buffer slices of which each draw and dispatch is given.
-/// How many times a draw is drawn: `instances`, or as many as the GPU copies into slot
-/// `offset` of the `counted` draws (`Gpu::times`).
-@Copy
-mod struct Times {
-    mod instances: u32
-    mod counted: bool
-    mod offset: u64
-}
-
-impl Times {
-    /// Whether nothing is drawn: none, known now.
-    mod prop nothing: bool = !.counted && .instances == 0
-}
-
 fn counted_slots(device: WGPUDeviceImpl) -> WGPUBufferImpl {
     let d = WGPUBufferDescriptor {
         usage: WGPUBufferUsage::Indirect | WGPUBufferUsage::CopyDst
-        size: (MOST_COUNTED * COUNTED_WORDS * 4) as u64
+        size: (MOST_COUNTED * wgpu::DRAW_BYTES) as u64
         ..WGPUBufferDescriptor::INIT
     }
     wgpu_native::wgpu_device_create_buffer(device, &d)

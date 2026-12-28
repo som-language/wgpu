@@ -1,0 +1,309 @@
+//! Many meshes drawn by one call: a list of them (`Draws`) in a buffer the GPU reads its draws from, where a kernel can say which are drawn.
+
+use som::gpu
+
+@if !WEB {
+    extern {
+        /// wgpu-native's own, from `wgpu.h`: `count` indexed draws, as `buffer` has them from `offset`.
+        fn wgpuRenderPassEncoderMultiDrawIndexedIndirect(
+            pass: WGPURenderPassEncoderImpl
+            buffer: WGPUBufferImpl
+            offset: u64
+            count: u32
+        )
+    }
+}
+
+/// One draw, its five words as WebGPU's indexed indirect draws read them.
+@Copy
+mod struct Draw {
+    /// How many indices, and how many times they're drawn.
+    mod count: u32
+    mod instances: u32
+    /// Where its indices start, and its corners, in the buffers they're in.
+    mod first: u32
+    mod base: u32
+    /// The number its first instance has, `gpu::instance()`.
+    mod instance: u32
+}
+
+mod @const DRAW_BYTES: usize = 20
+
+/// What a pass draws: draws of meshes that are in the same two buffers.
+mod struct Drawn {
+    mod corners: WGPUBufferImpl
+    mod order: WGPUBufferImpl
+    /// The draws as the CPU has them, `len` of them.
+    mod draws: *Draw
+    mod len: usize
+    /// The buffer the GPU reads them from instead, from byte `offset`, if it does.
+    mod from: WGPUBufferImpl?
+    mod offset: u64
+}
+
+/// Meshes of corners `A` to be drawn together, by one `Material::draw_all`: `gpu.draws()` makes an empty one. Each is given to `push` with how often it's
+/// drawn, and its instances are numbered on from those before: `push` says the first's, and the vertex shader finds what's of its own, a place or a
+/// material, by `gpu::instance()` in a `Buffer` with an item for each.
+///
+/// ```
+/// let mut draws: wgpu::Draws<Corner> = gpu.draws()
+/// for thing in &things {
+///     let _at = draws.push(&thing.mesh, 1)
+///     placed.push(thing.place)
+/// }
+/// let places = gpu.upload(placed.as_slice())
+/// lit.draw_all(gpu, wgpu::SCREEN, &mut draws, Scene { camera, places })
+/// ```
+///
+/// It has where the meshes are, not the meshes: they're kept for as long as it's drawn. Kept from frame to frame, it's sent to the GPU once.
+pub struct Draws<A> {
+    draws: List<Draw>
+    /// How many instances they come to.
+    instances: u32
+    /// The pools its meshes are in, once there's a mesh.
+    pools: (usize, usize)?
+    /// The draws as the GPU reads them, room for `room` of them; and whether they're other than what it has.
+    buffer: gpu::Buffer<Draw>
+    room: usize
+    changed: bool
+}
+
+impl Draws {
+    /// How many draws there are.
+    pub prop len: usize = .draws.len
+
+    /// Adds `mesh`, drawn `instances` times: gives the number of the first, `gpu::instance()`, the others following it.
+    /// Not a `moving_mesh`, whose corners are in a buffer of its own.
+    pub fn push(&mut self, mesh: &Mesh<A>, instances: u32) -> u32 {
+        if mesh.own { panic("a `moving_mesh` is drawn on its own, by `Material::draw`") }
+        let instance = self.instances
+        if mesh.index_count > 0 { self.pools = (mesh.corners.pool, mesh.indices.pool) }
+        self.draws.push(
+            Draw {
+                count: mesh.index_count
+                instances
+                first: mesh.indices.first as u32
+                base: mesh.corners.first as u32
+                instance
+            }
+        )
+        self.instances += instances
+        self.changed = true
+        instance
+    }
+
+    /// Takes all of them out, for a list made again.
+    pub fn clear(&mut self) {
+        self.draws.clear()
+        self.instances = 0
+        self.pools = none
+        self.changed = true
+    }
+}
+
+impl Gpu {
+    /// An empty list of meshes to draw together.
+    pub fn draws<A>(&mut self) -> Draws<A> = Draws {
+        draws: List::empty()
+        instances: 0
+        pools: none
+        buffer: gpu::Buffer { id: 0, len: 0 }
+        room: 0
+        changed: false
+    }
+
+    /// Has the GPU say how often each of `draws` is drawn: draw `i`, in the order they were pushed, as many times as `kernel` gives for `i`, at most as
+    /// many as it was pushed with, or never for 0. What's out of sight is left out so, by a kernel that has where each is, and the CPU isn't told. It holds until it's chosen
+    /// again, or the list changes.
+    ///
+    /// A GPU without `indirect-first-instance` (`chooses_draws`) draws them all.
+    ///
+    /// ```
+    /// gpu.choose(&mut draws, (i) => if seen(camera, balls.clamped(i)) { 1 } else { 0 })
+    /// ```
+    @contract kernel(i) => i < draws.len, "one of the draws"
+    pub fn choose<A, F is fn(usize) -> u32>(&mut self, draws: &mut Draws<A>, kernel: F) {
+        return if draws.len == 0 || !self.chooses_draws
+        self.send_draws(draws)
+        let len = draws.len
+        self.update(&mut draws.buffer, (i, draw) => Draw { instances: if i < len { kernel(i) } else { 0 }, ..draw })
+    }
+
+    /// Gives back the buffer of `draws`.
+    pub fn free_draws<A>(&mut self, draws: Draws<A>) {
+        self.free_buffer(draws.buffer.id)
+    }
+
+    /// Has the GPU's copy of `draws` as the CPU's is.
+    fn send_draws<A>(&mut self, draws: &mut Draws<A>) {
+        return if !draws.changed
+        draws.changed = false
+        let len = draws.draws.len
+        return if len == 0
+        if len > draws.room {
+            draws.room = len.max(draws.room * 2)
+            if draws.buffer.id == 0 {
+                draws.buffer = self.buffer(draws.room)
+            } else {
+                let _made = self.remake(draws.buffer.id, draws.room * DRAW_BYTES)
+            }
+        } else {
+            // What's recorded may read what it held before.
+            self.send()
+        }
+        draws.buffer.len = len
+        wgpu_native::wgpu_queue_write_buffer(
+            self.queue
+            self.storage_buffer(draws.buffer.id)
+            0
+            draws.draws.as_slice() as *
+            len * DRAW_BYTES
+        )
+        @if PROFILING { som::profile::sent("draws", len * DRAW_BYTES) }
+    }
+
+    /// What drawing `draws` is, `count` of them from the `first`: nothing if there are none.
+    mod fn drawn_of<A>(&mut self, draws: &mut Draws<A>, first: usize, count: usize) -> Drawn? {
+        let pools = draws.pools else return none
+        let first = first.min(draws.len)
+        let len = count.min(draws.len - first)
+        if len == 0 { return none }
+        if self.chooses_draws { self.send_draws(draws) }
+        let all = self.pools.at()
+        Drawn {
+            corners: all.buffer(pools[0])
+            order: all.buffer(pools[1])
+            draws: (draws.draws.as_slice() as * + first * DRAW_BYTES) as *Draw
+            len
+            from: if self.chooses_draws { self.storage_buffer(draws.buffer.id) } else { none }
+            offset: (first * DRAW_BYTES) as u64
+        }
+    }
+
+    /// Records `drawn` into `pass`, with what's bound to it.
+    mod fn record_draws(&self, pass: WGPURenderPassEncoderImpl, drawn: &Drawn) {
+        wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, drawn.corners, 0, wgpu_native::WGPU_WHOLE_SIZE)
+        wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
+            pass
+            drawn.order
+            WGPUIndexFormat::Uint32
+            0
+            wgpu_native::WGPU_WHOLE_SIZE
+        )
+        let from = drawn.from else {
+            for i in 0..drawn.len {
+                let d = *drawn.draws.many(drawn.len).at(i)
+                if d.count == 0 || d.instances == 0 { continue }
+                wgpu_native::wgpu_render_pass_encoder_draw_indexed(
+                    pass
+                    d.count
+                    d.instances
+                    d.first
+                    d.base as i32
+                    d.instance
+                )
+            }
+            return
+        }
+        @if !WEB {
+            if drawn.len > 1 {
+                wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass, from, drawn.offset, drawn.len as u32)
+                return
+            }
+        }
+        for i in 0..drawn.len {
+            let offset = drawn.offset + (i * DRAW_BYTES) as u64
+            wgpu_native::wgpu_render_pass_encoder_draw_indexed_indirect(pass, from, offset)
+        }
+    }
+}
+
+struct DrawCorner { mod position: Vec2 }
+
+struct DrawSeen { mod number: f32 }
+
+@Copy
+struct DrawPlaces { mod places: gpu::Buffer<Vec2> }
+
+/// Moved to where its instance is, and told its number, from 1.
+fn draw_corner(c: DrawCorner, u: &DrawPlaces) -> gpu::Vertex<f32> {
+    let i = gpu::instance()
+    let at = u.places.clamped(i as usize)
+    gpu::Vertex { position: vec4(c.position.x + at.x, c.position.y, 0.5, 1.0), passed: i as f32 + 1.0 }
+}
+
+fn draw_number(number: f32, u: &DrawPlaces) -> DrawSeen = DrawSeen { number }
+
+/// A strip from top to bottom, as wide as one of 8 pixels from the left.
+fn strip(gpu: &mut Gpu) -> Mesh<DrawCorner> = gpu.mesh(
+    &[
+        DrawCorner { position: vec2(-1.0, -1.0) }
+        DrawCorner { position: vec2(-0.75, -1.0) }
+        DrawCorner { position: vec2(-0.75, 1.0) }
+        DrawCorner { position: vec2(-1.0, 1.0) }
+    ]
+    &[0, 1, 2, 0, 2, 3]
+)
+
+@test
+fn meshes_are_drawn_together() {
+    // As the GPU reads them, and one by one as where it can't.
+    for one_by_one in [false, true] {
+        let mut gpu = Gpu::headless()
+        if one_by_one { gpu.chooses_draws = false }
+        let mut material = Material::new(draw_corner, draw_number)
+        let mut meshes: List<Mesh<DrawCorner>> = List::empty()
+        let mut places: List<Vec2> = List::empty()
+        let mut draws: Draws<DrawCorner> = gpu.draws()
+        for i in 0..7 {
+            meshes.push(strip(&mut gpu))
+            places.push(vec2(i as f32 * 0.25, 0.0))
+        }
+        places.push(vec2(1.75, 0.0))
+        for i in 0..7 {
+            let mesh = meshes.get(i) else continue
+            // The last is drawn twice: the strips of 7 and 8.
+            assert(draws.push(mesh, if i == 6 { 2 } else { 1 }) == i as u32)
+        }
+        let uniforms = DrawPlaces { places: gpu.upload(places.as_slice()) }
+        let mut image: gpu::Image<DrawSeen> = gpu.image(8, 1)
+        material.draw_all(&mut gpu, &mut image, &mut draws, uniforms)
+        let mut back: [DrawSeen; 8] = mem::zeroed()
+        gpu.read(&image, &mut back)
+        for i in 0..8 { assert(back[i].number == i as f32 + 1.0) }
+        // One more, past the room there was: the buffer it's read from is another.
+        for _ in 0..40 {
+            let mesh = meshes.get(0) else continue
+            let _at = draws.push(mesh, 0)
+        }
+        let mut again: gpu::Image<DrawSeen> = gpu.image(8, 1)
+        material.draw_all(&mut gpu, &mut again, &mut draws, uniforms)
+        gpu.read(&again, &mut back)
+        for i in 0..8 { assert(back[i].number == i as f32 + 1.0) }
+        gpu.free_draws(draws)
+    }
+}
+
+@test
+fn the_gpu_chooses_what_is_drawn() {
+    let mut gpu = Gpu::headless()
+    if !gpu.chooses_draws { return }
+    let mut material = Material::new(draw_corner, draw_number)
+    let mesh = strip(&mut gpu)
+    let mut places: List<Vec2> = List::empty()
+    let mut draws: Draws<DrawCorner> = gpu.draws()
+    for i in 0..8 {
+        places.push(vec2(i as f32 * 0.25, 0.0))
+        let _at = draws.push(&mesh, 1)
+    }
+    let uniforms = DrawPlaces { places: gpu.upload(places.as_slice()) }
+    // Each time others, so one that was left out is drawn again.
+    for odd in [0, 1] {
+        gpu.choose(&mut draws, (i) => if i as i32 % 2 == odd { 1 } else { 0 })
+        let mut image: gpu::Image<DrawSeen> = gpu.image(8, 1)
+        material.draw_all(&mut gpu, &mut image, &mut draws, uniforms)
+        let mut back: [DrawSeen; 8] = mem::zeroed()
+        gpu.read(&image, &mut back)
+        for i in 0..8 { assert(back[i].number == if i as i32 % 2 == odd { i as f32 + 1.0 } else { 0.0 }) }
+    }
+}
