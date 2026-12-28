@@ -699,9 +699,7 @@ impl Material {
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -749,7 +747,7 @@ impl Material {
         drawn_to: u32
         what: string
     ) {
-        if slot >= wgpu::MAX_LOADED {
+        if slot >= gpu.slots.len {
             panic("a texture that isn't made")
         }
         if mesh.index_count == 0 || times.nothing {
@@ -770,11 +768,11 @@ impl Material {
         let group = self.bindings.group(gpu, &packing, 0)
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let stamp = gpu.frames + 1
-        let first = gpu.layer_stamp[slot] != stamp
-        gpu.layer_stamp[slot] = stamp
+        let first = gpu.slot(slot).stamp != stamp
+        gpu.slot_mut(slot).stamp = stamp
         let encoder = gpu.encoder()
         let attachment = WGPURenderPassColorAttachment {
-            view: gpu.views[slot]
+            view: gpu.slot(slot).view
             load_op: if first { WGPULoadOp::Clear } else { WGPULoadOp::Load }
             store_op: WGPUStoreOp::Store
             clear_value: WGPUColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
@@ -788,9 +786,7 @@ impl Material {
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.fragment.c_str, 0, self.bindings.tallies)
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -833,19 +829,19 @@ impl Material {
         let group = self.bindings.group(gpu, &packing, 0)
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let slot = map.id as usize + layer as usize
-        if slot >= wgpu::MAX_LOADED {
+        if slot >= gpu.slots.len {
             panic("a depth map that isn't made")
         }
         let stamp = gpu.frames + 1
-        let first = gpu.layer_stamp[slot] != stamp
-        gpu.layer_stamp[slot] = stamp
+        let first = gpu.slot(slot).stamp != stamp
+        gpu.slot_mut(slot).stamp = stamp
         let key: u64 = (3 << 32) | slot as u64
         let pass = if gpu.has_rendering && gpu.rendering_key == key {
             gpu.rendering
         } else {
             let encoder = gpu.encoder()
             let depth = WGPURenderPassDepthStencilAttachment {
-                view: gpu.views[slot]
+                view: gpu.slot(slot).view
                 depth_load_op: if first {
                     WGPULoadOp::Clear
                 } else {
@@ -864,9 +860,7 @@ impl Material {
         }
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -927,9 +921,7 @@ impl Material {
         }
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_scissor_rect(pass, x, y, width, height)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
@@ -1008,9 +1000,7 @@ impl Material {
         }
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -1103,9 +1093,7 @@ impl Material {
         }
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -1200,11 +1188,11 @@ impl Material {
         let offset = gpu.uniforms(&packing.words as *, self.bindings.size as usize)
         let stamp = gpu.frames + 1
         let depth_slot = depth_id as usize
-        if depth_slot >= wgpu::MAX_LOADED {
+        if depth_slot >= gpu.slots.len {
             panic("a depth map that isn't made")
         }
-        let depths_first = gpu.layer_stamp[depth_slot] != stamp
-        gpu.layer_stamp[depth_slot] = stamp
+        let depths_first = gpu.slot(depth_slot).stamp != stamp
+        gpu.slot_mut(depth_slot).stamp = stamp
         let mut views: Array<WGPUTextureViewImpl, wgpu::MOST_TARGETS> = Array::empty()
         let mut first = false
         for part in set.parts.as_slice() if !part.depth {
@@ -1231,7 +1219,7 @@ impl Material {
                 )
             }
             let depth = WGPURenderPassDepthStencilAttachment {
-                view: gpu.views[depth_slot]
+                view: gpu.slot(depth_slot).view
                 depth_load_op: if depths_first { WGPULoadOp::Clear } else { WGPULoadOp::Load }
                 depth_store_op: WGPUStoreOp::Store
                 depth_clear_value: if reversed { 0.0 } else { 1.0 }
@@ -1262,9 +1250,7 @@ impl Material {
         }
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, self.pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, self.bindings.tallies_group, 0, &offset)
-        }
+        self.bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_vertex_buffer(pass, 0, mesh.vertices, 0, mesh.vertex_bytes)
         wgpu_native::wgpu_render_pass_encoder_set_index_buffer(
             pass
@@ -1316,9 +1302,12 @@ impl Material {
         self.versions.picking = Picking::of(Share::share(&self.vertex)).with(&Picking::of(Share::share(&self.fragment)))
     }
 
+    /// Whether either of its shaders reads the list of textures.
+    fn listed(&self) -> bool = wgpu::reads_list(self.vertex) || wgpu::reads_list(self.fragment)
+
     fn load(&mut self, gpu: &mut Gpu, packing: &Packing, uniforms: &U) {
         self.read_shaders(gpu, uniforms)
-        self.bindings = wgpu::bindings(gpu, packing, false)
+        self.bindings = wgpu::bindings(gpu, packing, false, self.listed())
         self.loaded = true
         let first = self.versions.picking.version(packing)
         self.planned.retain(version => !version.is(&first))
@@ -1357,6 +1346,8 @@ impl Material {
         if same_vertex && same_fragment { return }
         self.vertex = vertex
         self.fragment = fragment
+        // The list of textures may be read now and not before, or the other way around.
+        if self.listed() != self.bindings.listed { self.bindings = wgpu::bindings(gpu, packing, false, self.listed()) }
         self.versions = Versions::none_yet()
         self.versions.picking = Picking::of(Share::share(&self.vertex)).with(&Picking::of(Share::share(&self.fragment)))
         self.lines = none

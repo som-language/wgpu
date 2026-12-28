@@ -35,12 +35,8 @@ impl Gpu {
         format: WGPUTextureFormat
         bare: bool
     ) -> gpu::Texture<T, S> {
-        if self.loaded + 1 > wgpu::MAX_LOADED {
-            panic("too many textures")
-        }
-        let at = self.loaded
+        let at = self.slots.len
         let made = self.make_drawable(at, width, height, samples, format, bare)
-        self.loaded = at + 1
         self.drawables.push(made)
         gpu::Texture { id: made.id, width, height }
     }
@@ -105,19 +101,19 @@ impl Gpu {
     pub fn resize<T is gpu::Texel, S is gpu::Holds<T>>(&mut self, texture: &mut gpu::Texture<T, S>, width: i32, height: i32) {
         let old = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
-        return if at >= wgpu::MAX_LOADED
+        return if at >= self.slots.len
         // What's recorded may use what's going.
         self.send()
         let owner = self.owner
-        self.owner = self.texture_owner[at]
+        self.owner = self.slot(at).owner
         self.unhold(wgpu::MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, old.samples, old.format, old.bare))
         self.drop_drawable(old)
         let spare_at = (old.spare as usize) -% 1
-        if spare_at < wgpu::MAX_LOADED && !self.texture_freed[spare_at] {
+        if spare_at < self.slots.len && !self.slot(spare_at).freed {
             let spare = self.drawable_of(old.spare)
             self.unhold(wgpu::MEMORY_TARGETS, drawable_bytes(texture.width, texture.height, spare.samples, spare.format, spare.bare))
             self.drop_drawable(spare)
-            self.texture_freed[spare_at] = true
+            self.slot_mut(spare_at).freed = true
         }
         let made = self.make_drawable(at, width, height, old.samples, old.format, old.bare)
         self.owner = owner
@@ -153,12 +149,12 @@ impl Gpu {
     /// Gives back what `make_drawable` made for `d`: its views, and the texture.
     fn drop_drawable(&mut self, d: Drawable) {
         let at = (d.id as usize) -% 1
-        return if at >= wgpu::MAX_LOADED
+        return if at >= self.slots.len
         if d.samples > 1 { wgpu_native::wgpu_texture_view_release(d.multisampled) }
         if !d.bare { wgpu_native::wgpu_texture_view_release(d.depth) }
-        wgpu_native::wgpu_texture_view_release(self.views[at])
-        wgpu_native::wgpu_texture_destroy(self.textures[at])
-        wgpu_native::wgpu_texture_release(self.textures[at])
+        wgpu_native::wgpu_texture_view_release(self.slot(at).view)
+        wgpu_native::wgpu_texture_destroy(self.slot(at).texture)
+        wgpu_native::wgpu_texture_release(self.slot(at).texture)
     }
 
     /// Makes the next draw to `texture` clear it, though it's been drawn to this frame: for one
@@ -196,12 +192,12 @@ impl Gpu {
         let d = self.drawable_of(texture.id)
         let at = (texture.id - 1) as usize
         let spare_at = (d.spare as usize) -% 1
-        let kept = spare_at < wgpu::MAX_LOADED && !self.texture_freed[spare_at]
+        let kept = spare_at < self.slots.len && !self.slot(spare_at).freed
         if kept {
             return gpu::Texture { id: d.spare, width: texture.width, height: texture.height }
         }
         let owner = self.owner
-        self.owner = self.texture_owner.get(at) else owner
+        self.owner = if at < self.slots.len { self.slots[at].owner } else { owner }
         let spare: gpu::Texture<T, S> = self.drawable(texture.width, texture.height, 1, d.format, false)
         self.owner = owner
         for kept in self.drawables.as_slice_mut() if kept.id == texture.id {
@@ -222,13 +218,13 @@ impl Gpu {
     mod fn swap_ids(&mut self, a: u32, b: u32) {
         let a_at = (a as usize) -% 1
         let b_at = (b as usize) -% 1
-        return if a_at >= wgpu::MAX_LOADED || b_at >= wgpu::MAX_LOADED || a == b
-        let texture = self.textures[a_at]
-        self.textures[a_at] = self.textures[b_at]
-        self.textures[b_at] = texture
-        let view = self.views[a_at]
-        self.views[a_at] = self.views[b_at]
-        self.views[b_at] = view
+        return if a_at >= self.slots.len || b_at >= self.slots.len || a == b
+        let texture = self.slot(a_at).texture
+        self.slot_mut(a_at).texture = self.slot(b_at).texture
+        self.slot_mut(b_at).texture = texture
+        let view = self.slot(a_at).view
+        self.slot_mut(a_at).view = self.slot(b_at).view
+        self.slot_mut(b_at).view = view
         let first = self.drawable_of(a)
         let second = self.drawable_of(b)
         for d in self.drawables.as_slice_mut() {
@@ -238,15 +234,15 @@ impl Gpu {
                 *d = Drawable { id: b, spare: second.spare, ..first }
             }
         }
-        self.texture_swaps[a_at] = self.texture_swaps[a_at] +% 1
-        self.texture_swaps[b_at] = self.texture_swaps[b_at] +% 1
+        self.slot_mut(a_at).swaps = self.slot(a_at).swaps +% 1
+        self.slot_mut(b_at).swaps = self.slot(b_at).swaps +% 1
     }
 
     /// How many times what's behind the texture whose binding is `id` has been swapped (`swap_ids`): 0 for what isn't a texture.
     mod fn swaps_of(&self, id: u32) -> u32 {
         return 0 if id & (wgpu::BUFFER_ID | wgpu::ACCELERATED_ID) != 0
         let at = ((id & (wgpu::VOLUME_ID - 1)) as usize) -% 1
-        self.texture_swaps.get(at) else 0
+        if at < self.slots.len { self.slots[at].swaps } else { 0 }
     }
 
     /// Marks the texture `id` written by a kernel or a copy in frame `stamp`, a frame plus one.

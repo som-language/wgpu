@@ -44,7 +44,7 @@ impl Gpu {
             kept.pipeline = kept.versions.pick(&wanted)
             return i
         }
-        let bindings = wgpu::bindings(self, packing, false)
+        let bindings = wgpu::bindings(self, packing, false, wgpu::reads_list(wgsl))
         let mut versions: Versions<WGPURenderPipelineImpl> = Versions::none_yet()
         versions.picking = Picking::of(Share::share(&wgsl))
         let first = versions.picking.version(packing)
@@ -304,9 +304,7 @@ impl Shader {
         let pass = gpu.render_pass(encoder, &mut pass_descriptor, self.shader.wgsl.c_str, pixels, bindings.tallies)
         wgpu_native::wgpu_render_pass_encoder_set_pipeline(pass, pipeline)
         wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 0, group, 1, &offset)
-        @if PROFILING {
-            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, bindings.tallies_group, 0, &offset)
-        }
+        bindings.bind_shared(gpu, pass)
         wgpu_native::wgpu_render_pass_encoder_set_viewport(pass, left, top, right - left, bottom - top, 0.0, 1.0)
         wgpu_native::wgpu_render_pass_encoder_draw(pass, 3, 1, 0, 0)
         wgpu_native::wgpu_render_pass_encoder_end(pass)

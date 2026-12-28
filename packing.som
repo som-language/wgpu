@@ -215,7 +215,7 @@ mod fn pack(into: *, value: gpu::Uniform) {
 /// What a shader or kernel binds, made the first time it runs: the layout of its bindings,
 /// its uniform buffer and its samplers. Binding 0 is the uniforms, 1 the sampler, 2 the smooth one, then each
 /// texture and buffer among the uniforms, then (for a kernel) the buffer it fills. With
-/// `--profile`, group 1 is the counters its shader adds to.
+/// `--profile`, group 2 is the counters its shader adds to. Group 1 is the list of textures (`TextureList`), if it reads that.
 impl Copy for Bindings {}
 
 mod struct Bindings {
@@ -239,13 +239,16 @@ mod struct Bindings {
     /// and two hashes of every id, which tell a group that binds more than 20 apart. Empty (`made` false) until it's made.
     made_for: [[u32; 27]; 8]
     made: [bool; 8]
-    /// With `--profile`, the counters its shader adds to, and their bind group, at group 1:
+    /// Whether it reads the list of textures.
+    mod listed: bool
+    /// With `--profile`, the counters its shader adds to, and their bind group, at group 2:
     /// cleared each time they're read back (see `Gpu::profile_send`).
     mod tallies: WGPUBufferImpl
     mod tallies_group: WGPUBindGroupImpl
 }
 
-mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
+/// `listed` if it reads the list of textures.
+mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool, listed: bool) -> Bindings {
     let visible = WGPUShaderStage::Vertex | WGPUShaderStage::Fragment | WGPUShaderStage::Compute
     let buffer = (kind: WGPUBufferBindingType) => WGPUBufferBindingLayout {
         type: kind
@@ -395,8 +398,12 @@ mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
         ..WGPUBindGroupLayoutDescriptor::INIT
     }
     let layout = wgpu_native::wgpu_device_create_bind_group_layout(gpu.device, &layout_descriptor)
-    let mut layouts = [layout, layout]
+    let mut layouts = [layout, layout, layout]
     let mut layout_count: usize = 1
+    if listed {
+        layouts[1] = gpu.list_layout()
+        layout_count = 2
+    }
     let mut tallies: WGPUBufferImpl = mem::zeroed()
     let mut tallies_group: WGPUBindGroupImpl = mem::zeroed()
     @if PROFILING {
@@ -411,14 +418,15 @@ mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
             entries: &entry as *
             ..WGPUBindGroupLayoutDescriptor::INIT
         }
-        layouts[1] = wgpu_native::wgpu_device_create_bind_group_layout(gpu.device, &tallies_layout)
-        layout_count = 2
+        if !listed { layouts[1] = gpu.nothing_layout() }
+        layouts[2] = wgpu_native::wgpu_device_create_bind_group_layout(gpu.device, &tallies_layout)
+        layout_count = 3
         let size = (som::profile::TALLIES * 4) as u64
         let d = WGPUBufferDescriptor { usage: wgpu::STORAGE, size, ..WGPUBufferDescriptor::INIT }
         tallies = wgpu_native::wgpu_device_create_buffer(gpu.device, &d)
         let bound = WGPUBindGroupEntry { binding: 0, buffer: tallies, size, ..WGPUBindGroupEntry::INIT }
         let group = WGPUBindGroupDescriptor {
-            layout: layouts[1]
+            layout: layouts[2]
             entry_count: 1
             entries: &bound as *
             ..WGPUBindGroupDescriptor::INIT
@@ -481,6 +489,7 @@ mod fn bindings(gpu: &mut Gpu, packing: &Packing, fills: bool) -> Bindings {
         next: 0
         made_for: [[0; 27]; 8]
         made: [false; 8]
+        listed
         tallies
         tallies_group
     }

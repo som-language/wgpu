@@ -203,7 +203,7 @@ pub struct Upscaling {
             if anew { gpu.fill(into, (_p) => vec4(0.0, 0.0, 0.0, 1.0)) }
             let native = (id: u32) => {
                 let at = id as usize -% 1
-                if at < gpu.textures.len { wgpuTextureGetNativeMetalTexture(gpu.textures[at]) } else { mem::null() }
+                if at < gpu.slots.len { wgpuTextureGetNativeMetalTexture(gpu.slot(at).texture) } else { mem::null() }
             }
             let scaler = self.scaler
             objc.set(scaler, "setColorTexture:", native(from.color.id))

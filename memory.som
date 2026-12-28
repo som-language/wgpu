@@ -149,14 +149,14 @@ impl Gpu {
         for i in 0..self.buffer_sizes.len if i < self.buffer_count {
             if self.buffer_owner[i] == owner { self.free_buffer((i + 1) as u32) }
         }
-        for i in 0..self.views.len if i < self.loaded {
-            if self.texture_owner[i] == owner && !self.texture_freed[i] {
-                wgpu_native::wgpu_texture_view_release(self.views[i])
-                if !self.layer_view[i] {
-                    wgpu_native::wgpu_texture_destroy(self.textures[i])
-                    wgpu_native::wgpu_texture_release(self.textures[i])
+        for i in 0..self.slots.len {
+            if self.slot(i).owner == owner && !self.slot(i).freed {
+                wgpu_native::wgpu_texture_view_release(self.slot(i).view)
+                if !self.slot(i).layer {
+                    wgpu_native::wgpu_texture_destroy(self.slot(i).texture)
+                    wgpu_native::wgpu_texture_release(self.slot(i).texture)
                 }
-                self.texture_freed[i] = true
+                self.slot_mut(i).freed = true
             }
         }
         let mut kept: List<Held> = List::empty()
@@ -165,6 +165,7 @@ impl Gpu {
         }
         self.held = kept
         self.remade += 1
+        self.list.stale = true
     }
 
     /// What the GPU holds, for each owner (`set_owner`) and what it's for (`MEMORY_TEXTURES` and the rest), in bytes: the textures made, the meshes alive, and the

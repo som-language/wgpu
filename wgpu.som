@@ -92,6 +92,7 @@ mod @const MAX_READINGS: usize = 128
 mod @const MAX_BOUND: usize = 48
 /// The entries of a bind group: what's bound, and the uniform buffer, two samplers, a comparison one and the fills.
 mod @const MAX_ENTRIES: usize = MAX_BOUND + 5
+/// The most storage buffers made.
 mod @const MAX_LOADED: usize = 1024
 
 /// How many owners (`Gpu::set_owner`) there are room to count the live meshes of, at most.
@@ -147,6 +148,25 @@ mod @const WHOLE_TEXTURE: WGPUTextureViewDescriptor = WGPUTextureViewDescriptor 
 /// wgpu-native's `WGPUSurfaceGetCurrentTextureStatus_Occluded`, from `wgpu.h`: one `webgpu.h`
 /// doesn't list.
 @const OCCLUDED: WGPUSurfaceGetCurrentTextureStatus = 196609 as WGPUSurfaceGetCurrentTextureStatus
+
+/// A texture made, or a view of one layer of one.
+@Copy
+mod struct Slot {
+    mod view: WGPUTextureViewImpl
+    mod texture: WGPUTextureImpl
+    /// For a layer, of a depth map or another texture, drawn to: the frame, plus one, it was last drawn in, or 0 if it hasn't been
+    /// or is to be cleared again.
+    mod stamp: u64
+    /// Whether it's a view of a layer of the texture in a place before it: it has no texture of its own to release.
+    mod layer: bool
+    /// Whose it is (`Gpu::set_owner`), and whether it's been given back (`release_owner`).
+    mod owner: u32
+    mod freed: bool
+    /// Whether it's a picture loaded, which is in the list of textures (`TextureList`), and not one drawn to or of layers.
+    mod picture: bool
+    /// How many times what's behind its `id` has been swapped with another's (`Gpu::swap`): a bind group made before binds what was there.
+    mod swaps: u32
+}
 
 pub struct Gpu {
     /// Whether there's a window: not for `Gpu::headless()`.
@@ -213,22 +233,9 @@ pub struct Gpu {
     mod cleared: bool
     /// Whether there's anything to draw to this frame.
     mod drawing: bool
-    /// The textures loaded, each `gpu::Texture`'s `id` one past its index.
-    mod views: [WGPUTextureViewImpl; MAX_LOADED]
-    mod textures: [WGPUTextureImpl; MAX_LOADED]
-    /// For the entries of `views` that are a layer of a depth map, drawn to: the frame, plus one, it
-    /// was last drawn in, or 0 if it hasn't been or is to be cleared again.
-    mod layer_stamp: [u64; MAX_LOADED]
-    /// For the entries of `views` that are a view of a layer of a texture held in an entry before it:
-    /// those have no texture of their own to release.
-    layer_view: [bool; MAX_LOADED]
-    /// Of each texture, whose it is (`Gpu::set_owner`), and whether it's been given back (`release_owner`).
-    texture_owner: [u32; MAX_LOADED]
-    texture_freed: [bool; MAX_LOADED]
-    /// Of each texture, how many times what's behind its `id` has been swapped with another's (`Gpu::swap`): a bind group made
-    /// before binds what was there.
-    mod texture_swaps: [u32; MAX_LOADED]
-    loaded: usize
+    /// The textures made, each `gpu::Texture`'s `id` one past its index: their places stay when they're given back.
+    mod slots: List<Slot>
+    mod list: TextureList
     /// The storage buffers made, each `gpu::Buffer`'s `id` one past its index, and their
     /// sizes in bytes.
     buffers: [WGPUBufferImpl; MAX_LOADED]
@@ -453,7 +460,7 @@ fn find_adapter(instance: WGPUInstanceImpl, surface: WGPUSurfaceImpl) -> WGPUAda
 /// `adapter`, which is `described`, opened, mistakes in how it's used said when wgpu finds them; timing the GPU's
 /// work, where it can.
 fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: &Described) -> WGPUDeviceImpl {
-    let mut features: Array<WGPUFeatureName, 8> = Array::empty()
+    let mut features: Array<WGPUFeatureName, 16> = Array::empty()
     if wgpu_native::wgpu_adapter_has_feature(adapter, WGPUFeatureName::TimestampQuery) != 0 {
         features.push(WGPUFeatureName::TimestampQuery)
     }
@@ -493,14 +500,22 @@ fn open_device(instance: WGPUInstanceImpl, adapter: WGPUAdapterImpl, described: 
     // 128 MB, which an image of a G-buffer's items is on a big window. The rest stay at
     // WebGPU's least.
     let mut limits = WGPULimits::INIT
+    let mut more = wgpu::native_limits()
     @if !WEB {
-        let mut best = WGPULimits::INIT
+        let mut told = wgpu::native_limits()
+        let mut best = WGPULimits { next_in_chain: &mut told as *, ..WGPULimits::INIT }
         wgpu_native::wgpu_adapter_get_limits(adapter, &mut best)
         limits.max_color_attachment_bytes_per_sample = best.max_color_attachment_bytes_per_sample
         limits.max_sampled_textures_per_shader_stage = best.max_sampled_textures_per_shader_stage
         limits.max_storage_buffers_per_shader_stage = best.max_storage_buffers_per_shader_stage
         limits.max_storage_buffer_binding_size = best.max_storage_buffer_binding_size
         limits.max_buffer_size = best.max_buffer_size
+        // The list of textures, where the GPU can have one.
+        if wgpu::can_list(adapter, told.array_elements) {
+            for feature in wgpu::list_features() { features.push(feature as WGPUFeatureName) }
+            more.array_elements = wgpu::list_places(told.array_elements)
+            limits.next_in_chain = &more as *
+        }
     }
     let descriptor = WGPUDeviceDescriptor {
         required_feature_count: features.len
@@ -700,14 +715,8 @@ impl Gpu {
             view: mem::zeroed()
             cleared: false
             drawing: false
-            views: mem::zeroed()
-            textures: mem::zeroed()
-            layer_stamp: mem::zeroed()
-            layer_view: mem::zeroed()
-            texture_owner: mem::zeroed()
-            texture_freed: mem::zeroed()
-            texture_swaps: mem::zeroed()
-            loaded: 0
+            slots: List::empty()
+            list: wgpu::no_list(device, adapter)
             buffers: mem::zeroed()
             buffer_sizes: mem::zeroed()
             buffer_kind: mem::zeroed()
@@ -813,6 +822,7 @@ impl Gpu {
                 descriptor.timestamp_writes = &writes as *
             }
         }
+        self.list.bound = false
         wgpu_native::wgpu_command_encoder_begin_render_pass(encoder, descriptor)
     }
 
@@ -829,6 +839,7 @@ impl Gpu {
                 }
                 self.computing = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &d)
                 self.has_computing = true
+                self.list.bound = false
                 return self.computing
             }
         }
@@ -1130,6 +1141,7 @@ impl Gpu {
             if self.spanning { descriptor.timestamp_writes = &writes as * }
             self.computing = wgpu_native::wgpu_command_encoder_begin_compute_pass(encoder, &descriptor)
             self.has_computing = true
+            self.list.bound = false
         }
         self.computing
     }
@@ -1357,13 +1369,11 @@ impl Drop for Gpu {
                 }
             }
         }
-        for i in 0..self.views.len {
-            if i < self.loaded && !self.texture_freed[i] {
-                wgpu_native::wgpu_texture_view_release(self.views[i])
-                if !self.layer_view[i] {
-                    wgpu_native::wgpu_texture_release(self.textures[i])
-                }
-            }
+        for slot in &self.slots.copied() if !slot.freed {
+            wgpu_native::wgpu_texture_view_release(slot.view)
+            if !slot.layer { wgpu_native::wgpu_texture_release(slot.texture) }
+        }
+        for i in 0..self.buffer_sizes.len {
             if i < self.buffer_count && self.buffer_sizes[i] > 0 {
                 wgpu_native::wgpu_buffer_release(self.buffers[i])
             }

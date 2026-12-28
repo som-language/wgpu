@@ -1,0 +1,280 @@
+//! The one list of the pictures loaded, for a shader that reads a `gpu::Texture` that isn't one of its uniforms, but in a buffer's
+//! items or what a vertex shader passes on: each is there by its `id`. In bind group 1, by itself, as WebGPU has no array of textures in a group
+//! with the uniforms' buffer.
+
+/// wgpu-native's features for an array of textures, as its `wgpu.h` numbers them: one bound, each pixel reading its own of it, and places in it left empty.
+@const LIST_FEATURES: [u32; 3] = [196614, 196615, 196618]
+@const NATIVE_LIMITS: u32 = 196610
+@const BIND_GROUP_ENTRY_EXTRAS: u32 = 196613
+@const BIND_GROUP_LAYOUT_ENTRY_EXTRAS: u32 = 196614
+/// The most places the list has, one for each `id` and 0, and the fewest a GPU has to have room for to have a list.
+@const MOST_PLACES: u32 = 65536
+@const FEWEST_PLACES: u32 = 1024
+
+/// What the compiler writes in a shader that reads the list.
+@const READS_LIST: string = "// textures"
+
+/// `wgpu.h`'s `WGPUNativeLimits`.
+mod struct NativeLimits {
+    mod chain: WGPUChainedStruct
+    non_sampler_bindings: u32
+    mod array_elements: u32
+    array_samplers: u32
+    multiview_views: u32
+}
+
+/// `wgpu.h`'s `WGPUBindGroupEntryExtras`: an entry that's an array.
+struct BindGroupEntryExtras {
+    chain: WGPUChainedStruct
+    buffers: *
+    buffer_count: usize
+    samplers: *
+    sampler_count: usize
+    views: *
+    view_count: usize
+}
+
+/// `wgpu.h`'s `WGPUBindGroupLayoutEntryExtras`: how long the array is.
+struct BindGroupLayoutEntryExtras { chain: WGPUChainedStruct, count: u32 }
+
+/// The list as it's bound.
+mod struct TextureList {
+    /// Whether the GPU has such a list: not in a browser.
+    mod can: bool
+    /// How many textures it has room for.
+    places: u32
+    /// Whether what's below is made, which is when the first shader that reads the list is loaded.
+    made: bool
+    mod layout: WGPUBindGroupLayoutImpl
+    group: WGPUBindGroupImpl
+    has_group: bool
+    /// Whether a picture came or went since `group` was made.
+    mod stale: bool
+    /// Whether it's bound in the pass being recorded: once for all its draws, as wgpu goes through every texture in it each time.
+    mod bound: bool
+    /// What a place with no picture shows: white, and for a texture that's drawn to, which can't be in the list, a pink nothing else is.
+    white: u32
+    drawn: u32
+    /// What `--profile` binds in the list's place for a shader that doesn't read it.
+    nothing: WGPUBindGroupImpl
+    nothing_layout: WGPUBindGroupLayoutImpl
+    has_nothing: bool
+}
+
+/// Limits asked for or told of beyond WebGPU's own: none yet.
+mod fn native_limits() -> NativeLimits = NativeLimits {
+    chain: WGPUChainedStruct { next: mem::null(), s_type: NATIVE_LIMITS as WGPUSType }
+    non_sampler_bindings: u32::MAX
+    array_elements: u32::MAX
+    array_samplers: u32::MAX
+    multiview_views: u32::MAX
+}
+
+/// Whether `adapter`, which can have arrays of `elements` textures, can have the list.
+mod fn can_list(adapter: WGPUAdapterImpl, elements: u32) -> bool {
+    for feature in LIST_FEATURES {
+        if wgpu_native::wgpu_adapter_has_feature(adapter, feature as WGPUFeatureName) == 0 { return false }
+    }
+    elements >= FEWEST_PLACES
+}
+
+/// The features of a device that has the list, and how many places that has where the GPU has room for `elements`.
+mod fn list_features() -> [u32; 3] = LIST_FEATURES
+mod fn list_places(elements: u32) -> u32 = elements.min(MOST_PLACES)
+
+/// Whether the shader whose WGSL is `wgsl` reads the list.
+mod fn reads_list(wgsl: string) -> bool {
+    for line in wgsl.split(&"\n") {
+        // It's said before anything of the shader's own.
+        if !line.starts_with(&"//") { return false }
+        if line == READS_LIST { return true }
+    }
+    false
+}
+
+mod fn no_list(device: WGPUDeviceImpl, adapter: WGPUAdapterImpl) -> TextureList {
+    let mut list: TextureList = mem::zeroed()
+    @if !WEB {
+        list.can = wgpu_native::wgpu_device_has_feature(device, LIST_FEATURES[0] as WGPUFeatureName) != 0
+        let mut told = native_limits()
+        let mut best = WGPULimits { next_in_chain: &mut told as *, ..WGPULimits::INIT }
+        wgpu_native::wgpu_adapter_get_limits(adapter, &mut best)
+        list.places = list_places(told.array_elements)
+    }
+    list
+}
+
+impl Gpu {
+    /// The layout of the list's bind group, the list ready to be bound: before a pass is begun, as what it's made of is loaded.
+    mod fn list_layout(&mut self) -> WGPUBindGroupLayoutImpl {
+        if !self.list.can {
+            panic(
+                "this GPU has no list of textures, for one that isn't among a shader's own uniforms: have each among them, as a `gpu::Texture`"
+            )
+        }
+        if self.list.made { return self.list.layout }
+        let owner = self.owner
+        self.owner = 0
+        let white: [u8; 4] = [255, 255, 255, 255]
+        let pink: [u8; 4] = [255, 0, 255, 255]
+        self.list.white = self.load_texture(1, 1, &white as *).id
+        self.list.drawn = self.load_texture(1, 1, &pink as *).id
+        self.owner = owner
+        let extras = BindGroupLayoutEntryExtras {
+            chain: WGPUChainedStruct { next: mem::null(), s_type: BIND_GROUP_LAYOUT_ENTRY_EXTRAS as WGPUSType }
+            count: self.list.places
+        }
+        let entry = WGPUBindGroupLayoutEntry {
+            next_in_chain: &extras as *
+            binding: 0
+            visibility: WGPUShaderStage::Vertex | WGPUShaderStage::Fragment | WGPUShaderStage::Compute
+            texture: WGPUTextureBindingLayout {
+                sample_type: WGPUTextureSampleType::Float
+                view_dimension: WGPUTextureViewDimension::_2D
+                ..WGPUTextureBindingLayout::INIT
+            }
+            ..WGPUBindGroupLayoutEntry::INIT
+        }
+        let d = WGPUBindGroupLayoutDescriptor {
+            entry_count: 1
+            entries: &entry as *
+            ..WGPUBindGroupLayoutDescriptor::INIT
+        }
+        self.list.layout = wgpu_native::wgpu_device_create_bind_group_layout(self.device, &d)
+        self.list.stale = true
+        self.list.made = true
+        self.list.layout
+    }
+
+    /// The bind group of the list, as it is now.
+    mod fn list_group(&mut self) -> WGPUBindGroupImpl {
+        if self.list.has_group && !self.list.stale { return self.list.group }
+        let white = self.texture_view(self.list.white)
+        let drawn = self.texture_view(self.list.drawn)
+        if self.slots.len >= self.list.places as usize {
+            panic("more than {self.list.places} textures, which is as many as this GPU's list of them has room for")
+        }
+        let mut views: List<WGPUTextureViewImpl> = List::with_capacity(self.slots.len + 1)
+        views.push(white)
+        for slot in &self.slots {
+            views.push(if slot.freed { white } else if slot.picture { slot.view } else { drawn })
+        }
+        let extras = BindGroupEntryExtras {
+            chain: WGPUChainedStruct { next: mem::null(), s_type: BIND_GROUP_ENTRY_EXTRAS as WGPUSType }
+            buffers: mem::null()
+            buffer_count: 0
+            samplers: mem::null()
+            sampler_count: 0
+            views: views.as_slice() as *
+            view_count: views.len
+        }
+        let entry = WGPUBindGroupEntry { next_in_chain: &extras as *, binding: 0, ..WGPUBindGroupEntry::INIT }
+        let d = WGPUBindGroupDescriptor {
+            layout: self.list.layout
+            entry_count: 1
+            entries: &entry as *
+            ..WGPUBindGroupDescriptor::INIT
+        }
+        // What's recorded with the one before keeps it.
+        if self.list.has_group { wgpu_native::wgpu_bind_group_release(self.list.group) }
+        self.list.group = wgpu_native::wgpu_device_create_bind_group(self.device, &d)
+        self.list.has_group = true
+        self.list.stale = false
+        self.list.group
+    }
+
+    /// The layout of a bind group of nothing.
+    mod fn nothing_layout(&mut self) -> WGPUBindGroupLayoutImpl {
+        if !self.list.has_nothing {
+            let layout = wgpu_native::wgpu_device_create_bind_group_layout(
+                self.device
+                &WGPUBindGroupLayoutDescriptor::INIT
+            )
+            let d = WGPUBindGroupDescriptor { layout, ..WGPUBindGroupDescriptor::INIT }
+            self.list.nothing_layout = layout
+            self.list.nothing = wgpu_native::wgpu_device_create_bind_group(self.device, &d)
+            self.list.has_nothing = true
+        }
+        self.list.nothing_layout
+    }
+}
+
+impl Bindings {
+    /// Binds what a draw binds besides its own group 0: the list of textures, if its shaders read it, and with `--profile`, its counters.
+    mod fn bind_shared(&self, gpu: &mut Gpu, pass: WGPURenderPassEncoderImpl) {
+        let none_moved: u32 = 0
+        if self.listed && !gpu.list.bound {
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, gpu.list_group(), 0, &none_moved)
+            gpu.list.bound = true
+        }
+        @if PROFILING {
+            if !self.listed {
+                wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 1, gpu.list.nothing, 0, &none_moved)
+                gpu.list.bound = false
+            }
+            wgpu_native::wgpu_render_pass_encoder_set_bind_group(pass, 2, self.tallies_group, 0, &none_moved)
+        }
+    }
+
+    /// `bind_shared`, for a dispatch.
+    mod fn bind_shared_to_kernel(&self, gpu: &mut Gpu, pass: WGPUComputePassEncoderImpl) {
+        let none_moved: u32 = 0
+        if self.listed && !gpu.list.bound {
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 1, gpu.list_group(), 0, &none_moved)
+            gpu.list.bound = true
+        }
+        @if PROFILING {
+            if !self.listed {
+                wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 1, gpu.list.nothing, 0, &none_moved)
+                gpu.list.bound = false
+            }
+            wgpu_native::wgpu_compute_pass_encoder_set_bind_group(pass, 2, self.tallies_group, 0, &none_moved)
+        }
+    }
+}
+
+@test
+fn a_buffer_holds_more_textures_than_a_shader_binds() {
+    let mut gpu = Gpu::headless()
+    if !gpu.list.can { return }
+    // Again once the first are given back, and others are in the list.
+    for shade in [10 as u8, 200] {
+        gpu.set_owner("pictures")
+        let mut pictures: List<gpu::Texture> = List::empty()
+        for i in 0..200 {
+            let pixels: [u8; 4] = [i as u8, shade, 0, 255]
+            pictures.push(gpu.load_texture(1, 1, &pixels as *))
+        }
+        let kept = gpu.upload(pictures.as_slice())
+        gpu.set_owner("")
+        let mut seen: gpu::Buffer<Vec2> = gpu.buffer(200)
+        gpu.fill(&mut seen, (i) => {
+            let c = kept.clamped(i).get(vec2i(0, 0))
+            vec2(c.r, c.g) * 255.0
+        })
+        let mut back: [Vec2; 200] = mem::zeroed()
+        gpu.read(&seen, &mut back)
+        for i in 0..200 {
+            assert((back[i].x - i as f32).abs() < 0.1)
+            assert((back[i].y - shade as f32).abs() < 0.1)
+        }
+        gpu.release_owner(&"pictures")
+    }
+}
+
+@test
+fn a_texture_of_nought_is_white_and_one_drawn_to_is_pink() {
+    let mut gpu = Gpu::headless()
+    if !gpu.list.can { return }
+    let drawn: gpu::Texture = gpu.blank(4, 4)
+    let kept = gpu.upload(&[gpu::Texture { id: 0, width: 0, height: 0 }, drawn])
+    let mut seen: gpu::Buffer<Vec3> = gpu.buffer(2)
+    gpu.fill(&mut seen, (i) => {
+        let c = kept.clamped(i).sample(vec2(0.5, 0.5))
+        vec3(c.r, c.g, c.b)
+    })
+    let mut back: [Vec3; 2] = mem::zeroed()
+    gpu.read(&seen, &mut back)
+    assert(back[0] == vec3(1.0, 1.0, 1.0))
+    assert(back[1] == vec3(1.0, 0.0, 1.0))
+}
