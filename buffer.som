@@ -236,6 +236,24 @@ impl Gpu {
         @if PROFILING { som::profile::sent("buffers", size) }
     }
 
+    /// Copies `items` into `buffer` from item `at` on, and leaves the rest of it: as many as there's room for past that. For a buffer that many things have a part of.
+    pub fn write_at<T>(&mut self, buffer: &mut gpu::Buffer<T>, at: usize, items: &[T]) {
+        return if at >= buffer.len
+        let left = buffer.len - at
+        let count = if items.len < left { items.len } else { left }
+        let size = count * mem::size_of<T>()
+        return if size == 0
+        self.send()
+        wgpu_native::wgpu_queue_write_buffer(
+            self.queue
+            self.storage_buffer(buffer.id)
+            (at * mem::size_of<T>()) as u64
+            items as *
+            size
+        )
+        @if PROFILING { som::profile::sent("buffers", size) }
+    }
+
     /// Copies `buffer`'s items back into `into`, as many as fit: waiting for the GPU to
     /// finish what it's been given first.
     pub fn read<T>(&mut self, buffer: &gpu::Buffer<T>, into: &mut [T]) {
@@ -469,4 +487,18 @@ mod fn mapped(instance: WGPUInstanceImpl, device: WGPUDeviceImpl, buffer: WGPUBu
 
 extern {
     mod fn memcpy(to: *, from: *, count: usize) -> *
+}
+
+@test
+fn a_part_of_a_buffer_is_written_and_the_rest_left() {
+    let mut gpu = Gpu::headless()
+    let mut all = gpu.upload(&[1 as u32, 2, 3, 4, 5])
+    gpu.write_at(&mut all, 1, &[20 as u32, 30])
+    // Only what there's room for.
+    gpu.write_at(&mut all, 4, &[50 as u32, 60])
+    gpu.write_at(&mut all, 9, &[90 as u32])
+    let mut read = [0 as u32; 5]
+    gpu.read(&all, &mut read)
+    let wanted = [1 as u32, 20, 30, 4, 50]
+    for got, i in read { assert(got == wanted[i], "{got} at {i}") }
 }
