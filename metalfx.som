@@ -44,7 +44,7 @@ pub struct Upscaling {
 
     /// `objc_msgSend` as each kind of method it's asked for here, which is how it has to be called.
     type Named = fn(cstr) -> *
-    type Pool = fn() -> *
+    type Push = fn() -> *
     type Drain = fn(*)
     type Get = fn(*, *) -> *
     type GetWith = fn(*, *, *) -> *
@@ -57,7 +57,7 @@ pub struct Upscaling {
     type SetFlag = fn(*, *, bool)
 
     /// Objective-C's runtime, as much of it as is used.
-    struct ObjC { class: Named, selector: Named, send: *, push: Pool, pop: Drain }
+    struct ObjC { class: Named, selector: Named, send: *, push: Push, pop: Drain }
 
     impl ObjC {
         fn new() -> Self? {
@@ -68,7 +68,7 @@ pub struct Upscaling {
                 class: dlsym(library, "objc_getClass".c_str) as Named
                 selector: dlsym(library, "sel_registerName".c_str) as Named
                 send: dlsym(library, "objc_msgSend".c_str)
-                push: dlsym(library, "objc_autoreleasePoolPush".c_str) as Pool
+                push: dlsym(library, "objc_autoreleasePoolPush".c_str) as Push
                 pop: dlsym(library, "objc_autoreleasePoolPop".c_str) as Drain
             }
         }
